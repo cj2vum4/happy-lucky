@@ -40,39 +40,55 @@ const Wall = (() => {
   }
   const SIDES = ['up', 'down', 'left', 'right'];
 
-  // 斜走一步經過格角：角旁四道邊任一有牆就擋住
-  function cornerBlocked(walls, r, c, dr, dc) {
-    const rr = Math.min(r, r + dr), cc = Math.min(c, c + dc);
-    return !!(walls[`h${rr}_${cc}`] || walls[`h${rr}_${cc + 1}`] ||
-              walls[`v${rr}_${cc}`] || walls[`v${rr + 1}_${cc}`]);
-  }
-
   function occupied(s, r, c) {
     return s.pieces.some(p => p && p.r === r && p.c === c);
   }
 
-  // 某顆棋子所有合法落點（剛好走 2 格、同方向、中間空、不穿牆）
-  function movesFor(s, idx) {
+  // 斜走一步經過的格角：角旁四道邊上的牆（任一道就擋住）
+  function cornerWalls(walls, r, c, dr, dc) {
+    const rr = Math.min(r, r + dr), cc = Math.min(c, c + dc);
+    return [`h${rr}_${cc}`, `h${rr}_${cc + 1}`, `v${rr}_${cc}`, `v${rr + 1}_${cc}`].filter(k => walls[k]);
+  }
+
+  // 某顆棋子的所有落點：
+  //   方形：上下左右直線走 1 或 2 格；圓形：斜走 1 格（像象棋的相，只在九宮格內）
+  //   經過與落點的格子都要空；路上的牆擋住
+  //   brk：路上剛好只有一道牆、且還有拆牆次數時，可以拆掉它穿過去（行動前拆）
+  function movesFor(s, idx, side) {
     const p = s.pieces[idx];
     if (!p) return [];
+    const canBreak = (s.breaks || [0, 0])[side == null ? p.owner : side] > 0;
     const out = [];
-    const dirs = p.kind === 'sq' ? ORTHO : DIAG;
-    for (const [dr, dc] of dirs) {
-      let r = p.r, c = p.c, ok = true;
-      for (let k = 0; k < 2 && ok; k++) {
-        const nr = r + dr, nc = c + dc;
-        if (!inB(nr, nc) || occupied(s, nr, nc)) { ok = false; break; }
-        if (p.kind === 'sq') { if (s.walls[edgeKey(r, c, nr, nc)]) ok = false; }
-        else if (cornerBlocked(s.walls, r, c, dr, dc)) ok = false;
-        r = nr; c = nc;
+    const push = (r, c, ws) => {
+      if (ws.length === 0) out.push({ r, c, brk: null });
+      else if (ws.length === 1 && canBreak) out.push({ r, c, brk: ws[0] });
+    };
+    if (p.kind === 'sq') {
+      for (const [dr, dc] of ORTHO) {
+        let r = p.r, c = p.c;
+        const ws = [];
+        for (let k = 0; k < 2; k++) {
+          const nr = r + dr, nc = c + dc;
+          if (!inB(nr, nc) || occupied(s, nr, nc)) break;
+          const ek = edgeKey(r, c, nr, nc);
+          if (s.walls[ek]) ws.push(ek);
+          r = nr; c = nc;
+          push(r, c, ws.slice());
+        }
       }
-      if (ok) out.push({ r, c });
+    } else {
+      for (const [dr, dc] of DIAG) {
+        const r = p.r + dr, c = p.c + dc;
+        if (!inB(r, c) || occupied(s, r, c)) continue;
+        push(r, c, cornerWalls(s.walls, p.r, p.c, dr, dc));
+      }
     }
     return out;
   }
 
+  // 不靠拆牆就能走的步
   function anyMove(s, side) {
-    return s.pieces.some((p, i) => p && p.owner === side && movesFor(s, i).length > 0);
+    return s.pieces.some((p, i) => p && p.owner === side && movesFor(s, i).some(m => !m.brk));
   }
 
   // 連通區域：回傳 { id: 每格所屬區域編號, size: [...] }
@@ -137,8 +153,8 @@ const Wall = (() => {
     s.turn = side;
     s.turnNo++;
     s.moved = -1;
-    s.noMove = !anyMove(s, side);
-    s.step = s.noMove ? 'pick' : 'move';
+    s.noMove = !anyMove(s, side);   // 沒有一般步：可以選一顆直接蓋牆（或用拆牆穿過）
+    s.step = 'move';
     s.snap = { pieces: clone(s.pieces), walls: clone(s.walls), breaks: s.breaks.slice() };
     s.cur = { move: null, brk: null, wall: null };
     s.deadline = now + TURN_MS;
@@ -162,15 +178,10 @@ const Wall = (() => {
     if (!p) return [];
     return SIDES.map(d => sideKey(p.r, p.c, d)).filter(k => k && !s.walls[k]);
   }
-  function breakable(s) {
-    const p = s.pieces[s.moved];
-    if (!p || s.breaks[s.turn] < 1) return [];
-    return SIDES.map(d => sideKey(p.r, p.c, d)).filter(k => k && s.walls[k]);
-  }
 
   // 進入蓋牆步驟；四邊都沒地方蓋就直接結束回合
   function toWallStep(s, now) {
-    if (buildable(s).length === 0 && breakable(s).length === 0) { endTurn(s, now); return; }
+    if (buildable(s).length === 0) { endTurn(s, now); return; }
     s.step = 'wall';
   }
 
@@ -195,7 +206,15 @@ const Wall = (() => {
       if (s.step !== 'move') throw new Error('這回合已經移動過了');
       const p = s.pieces[a.i];
       if (!p || p.owner !== side) throw new Error('不是你的棋子');
-      if (!movesFor(s, a.i).some(m => m.r === a.r && m.c === a.c)) throw new Error('不能走到那裡');
+      const opt = movesFor(s, a.i).find(m => m.r === a.r && m.c === a.c);
+      if (!opt) throw new Error('不能走到那裡');
+      if (opt.brk && a.brk !== opt.brk) throw new Error('這一步要先拆牆才能過去');
+      if (opt.brk) {
+        delete s.walls[opt.brk];
+        s.breaks[side]--;
+        s.cur.brk = opt.brk;
+        s.log.push({ t: 'break', side, k: opt.brk });
+      }
       s.cur.move = { i: a.i, from: { r: p.r, c: p.c }, to: { r: a.r, c: a.c } };
       p.r = a.r; p.c = a.c;
       s.moved = a.i;
@@ -203,21 +222,12 @@ const Wall = (() => {
       return s;
     }
     if (a.t === 'pick') {
-      // 兩顆都走不了：跳過移動，選一顆在旁邊蓋牆
-      if (s.step !== 'pick') throw new Error('現在不能這樣做');
+      // 兩顆都沒有一般步可走：跳過移動，選一顆在旁邊蓋牆
+      if (s.step !== 'move' || !s.noMove) throw new Error('還有棋子可以走，不能跳過移動');
       const p = s.pieces[a.i];
       if (!p || p.owner !== side) throw new Error('不是你的棋子');
       s.moved = a.i;
       toWallStep(s, now);
-      return s;
-    }
-    if (a.t === 'break') {
-      if (s.step !== 'wall') throw new Error('現在不能拆牆');
-      if (!breakable(s).includes(a.k)) throw new Error('這道牆不能拆');
-      delete s.walls[a.k];
-      s.breaks[side]--;
-      s.log.push({ t: 'break', side, k: a.k });
-      s.cur.brk = a.k;
       return s;
     }
     if (a.t === 'wall') {
@@ -225,12 +235,6 @@ const Wall = (() => {
       if (!buildable(s).includes(a.k)) throw new Error('這裡不能蓋牆');
       s.walls[a.k] = side + 1;
       s.cur.wall = a.k;
-      endTurn(s, now);
-      return s;
-    }
-    if (a.t === 'skipwall') {
-      // 四邊都沒地方蓋（只剩可拆的牆、玩家選擇不拆）時結束回合
-      if (s.step !== 'wall' || buildable(s).length) throw new Error('還有地方可以蓋牆');
       endTurn(s, now);
       return s;
     }
@@ -256,7 +260,7 @@ const Wall = (() => {
     return s;
   }
 
-  return { N, init, apply, timeout, movesFor, anyMove, buildable, breakable, score, placeSlot, sideKey, edgeKey, cornerBlocked, regions, SIDES };
+  return { N, init, apply, timeout, movesFor, anyMove, buildable, score, placeSlot, sideKey, edgeKey, cornerWalls, regions, SIDES };
 })();
 
 /* ============================================================

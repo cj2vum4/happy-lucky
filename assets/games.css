@@ -291,3 +291,9 @@ button { font-family: inherit; color: inherit; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .gc-actions .btn { white-space: nowrap; flex-shrink: 0; }
 .join input { flex: 1; }
+
+/* 拆牆步：紅點落點、要拆的牆閃爍 */
+.wcell.target.brk::after { background: transparent; border: 3px solid var(--err); inset: 26%; }
+.wcell.chosen { box-shadow: inset 0 0 0 3px var(--err); }
+.wwall.tobreak { background: var(--err) !important; animation: blink .6s infinite alternate; z-index: 5; }
+@keyframes blink { from { opacity: 1; } to { opacity: .25; } }

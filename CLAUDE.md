@@ -104,6 +104,7 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 ## 遊戲室（games.html）
 - 首頁「每日記帳」卡片下方的「遊戲室」卡片進入；兩支手機線上對戰：圍牆地盤（7×7 牆壁圍棋 Ⅱ）、押注五子（15×15 暗標斜三五子棋）
 - 規則以使用者口述的節目規則為準，完整規格寫在 games.html 的規則彈窗；改規則時兩邊（引擎＋規則彈窗）要一起改
+- 圍牆地盤走法（2026-12 使用者更正）：方形上下左右直線 1～2 格；圓形斜走 1 格（象棋的相、九宮格內）；拆牆在**移動前**、只能拆這次移動路上的一道牆，拆完穿過去照常蓋牆，每人每場 1 次
 - 檔案：`assets/game-rules.js`（純規則引擎，可在 node 測試，不碰 DOM／網路）、`assets/game-net.js`（連線）、`assets/games-ui.js`（畫面）、`assets/games.css`
 - 連線走 Supabase Realtime **Broadcast + Presence**（頻道 `hlgame:{game}:{房號}`），**不寫任何資料表**；房主那支手機持有權威 state、驗證動作與計時，加入者只送動作；第三支裝置是觀戰
 - 房主 state 存 localStorage（`hl-game-doc:{game}:{房號}`），重新整理可回房間；對手離線時計時暫停

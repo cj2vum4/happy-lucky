@@ -11,7 +11,7 @@ const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子' };
 const COLOR_NAMES = ['黑', '白'];
 
 let conn = null, doc = null, me = null, game = null;
-const ui = { sel: -1, breakMode: false, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
+const ui = { sel: -1, pend: null, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
 
 /* ---------- 小工具 ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -135,7 +135,7 @@ function openRules(g) {
 function enterRoom(g, room, role, initOpts) {
   if (conn) conn.leave(false);
   game = g; doc = null; me = null;
-  Object.assign(ui, { sel: -1, breakMode: false, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  Object.assign(ui, { sel: -1, pend: null, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `房號 ${room}`;
   $('roomCode').textContent = `房號 ${room}`;
@@ -323,8 +323,8 @@ function renderWall(s, myTurn) {
   board.style.width = board.style.height = `${inner + 6}px`;
 
   const stepKey = `${s.turnNo}:${s.step}:${s.phase}:${s.placed}`;
-  if (stepKey !== ui.stepKey) { ui.stepKey = stepKey; ui.breakMode = false; if (s.step !== 'move') ui.sel = -1; }
-  if (!myTurn) { ui.sel = -1; ui.breakMode = false; }
+  if (stepKey !== ui.stepKey) { ui.stepKey = stepKey; ui.pend = null; if (s.step !== 'move') ui.sel = -1; }
+  if (!myTurn) { ui.sel = -1; ui.pend = null; }
 
   // 區域著色：只含一方棋子的區域
   const sc = W.score(s);
@@ -334,8 +334,9 @@ function renderWall(s, myTurn) {
     (owners[rid] = owners[rid] || new Set()).add(p.owner);
   });
   const occupied = new Set(s.pieces.map(p => p.r * 7 + p.c));
-  const targets = new Set();
-  if (myTurn && s.step === 'move' && ui.sel >= 0) W.movesFor(s, ui.sel).forEach(m => targets.add(m.r * 7 + m.c));
+  const targets = new Map();   // 格子 → 要拆的牆（null = 一般步）
+  const selMoves = myTurn && s.step === 'move' && ui.sel >= 0 ? W.movesFor(s, ui.sel) : [];
+  if (!ui.pend) selMoves.forEach(m => targets.set(m.r * 7 + m.c, m.brk));
   const last = s.last || {};
   const fromCell = last.move && last.side !== me.side ? last.move.from.r * 7 + last.move.from.c : -1;
 
@@ -347,7 +348,8 @@ function renderWall(s, myTurn) {
     if (set && set.size === 1) cls += ` tint${[...set][0]}`;
     else if (s.phase === 'over' && !set) cls += ' tintx';
     if (myTurn && s.phase === 'place' && !occupied.has(i)) cls += ' placeable';
-    if (targets.has(i)) cls += ' target';
+    if (targets.has(i)) cls += targets.get(i) ? ' target brk' : ' target';
+    if (ui.pend && ui.pend.r * 7 + ui.pend.c === i) cls += ' chosen';
     if (i === fromCell) cls += ' from';
     parts.push(`<div class="${cls}" data-cell="${r},${c}" style="left:${c * cell}px;top:${r * cell}px;width:${cell}px;height:${cell}px"></div>`);
   }
@@ -361,31 +363,31 @@ function renderWall(s, myTurn) {
   };
   Object.entries(s.walls).forEach(([k, b]) => {
     const fresh = (last.wall === k && last.side !== me.side) || (s.cur && s.cur.wall === k);
-    parts.push(wallDiv(k, `b${b - 1}${fresh ? ' fresh' : ''}`));
+    const tob = ui.pend && ui.pend.brk === k;
+    parts.push(wallDiv(k, `b${b - 1}${fresh ? ' fresh' : ''}${tob ? ' tobreak' : ''}`));
   });
   if (last.brk && !s.walls[last.brk] && last.side !== me.side) parts.push(wallDiv(last.brk, 'broken'));
   if (s.cur && s.cur.brk && !s.walls[s.cur.brk]) parts.push(wallDiv(s.cur.brk, 'broken'));
 
   // 棋子
   const psz = Math.round(cell * 0.7);
-  const canPick = myTurn && (s.step === 'move' || s.step === 'pick');
+  const canPick = myTurn && s.step === 'move' && !ui.pend;
   s.pieces.forEach((p, i) => {
-    const pickable = canPick && p.owner === me.side && (s.step === 'pick' || W.movesFor(s, i).length > 0);
+    const pickable = canPick && p.owner === me.side && (s.noMove || W.movesFor(s, i).length > 0);
     const cls = `wpiece ${p.kind} o${p.owner}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}`;
     const label = esc((doc.players[p.owner] || {}).name || '');
     parts.push(`<div class="${cls}" data-piece="${i}" style="left:${p.c * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.55)}px">${label}</div>`);
   });
 
-  // 蓋牆／拆牆位置
+  // 蓋牆位置
   if (myTurn && s.step === 'wall') {
-    const keys = ui.breakMode ? W.breakable(s) : W.buildable(s);
-    keys.forEach(k => {
+    W.buildable(s).forEach(k => {
       const [r, c] = k.slice(1).split('_').map(Number);
       const th = Math.round(cell * 0.62);
       const style = k[0] === 'h'
         ? `left:${c * cell}px;top:${(r + 1) * cell - th / 2}px;width:${cell}px;height:${th}px`
         : `left:${(c + 1) * cell - th / 2}px;top:${r * cell}px;width:${th}px;height:${cell}px`;
-      parts.push(`<div class="wslot ${k[0]}${ui.breakMode ? ' brk' : ''}" data-slot="${k}" style="${style}"></div>`);
+      parts.push(`<div class="wslot ${k[0]}" data-slot="${k}" style="${style}"></div>`);
     });
   }
   board.innerHTML = parts.join('');
@@ -403,24 +405,27 @@ function renderWall(s, myTurn) {
     const [side, kind] = W.placeSlot(s);
     text = myTurn ? `放置你的${kindName(kind)}棋子：點任一空格` : `等待 ${nameOf(side)} 放置${kindName(kind)}棋子…`;
   } else if (!myTurn) text = `${nameOf(s.turn)} 的回合…`;
-  else if (s.step === 'move') text = ui.sel < 0 ? '選一顆棋子（一定要走剛好 2 格）' : `點亮點移動${kindName(s.pieces[ui.sel].kind)}（方直走、圓斜走）`;
-  else if (s.step === 'pick') text = '兩顆都走不了：選一顆棋子，在它旁邊蓋牆';
-  else if (s.step === 'wall') {
-    if (ui.breakMode) text = '點 ✕ 拆掉一道牆（每場 1 次）';
-    else text = W.buildable(s).length ? '點綠色位置蓋一道牆' : '四邊都沒有位置可以蓋牆';
-  }
+  else if (s.step === 'move') {
+    if (ui.pend) text = '要拆掉紅色閃爍的那道牆，穿過去嗎？（每場只能拆 1 次）';
+    else if (ui.sel < 0) text = s.noMove
+      ? '沒有一般步可走：選一顆棋子，直接在旁邊蓋牆（或拆牆穿過）'
+      : '選一顆棋子：方形直走 1～2 格、圓形斜走 1 格';
+    else if (!selMoves.length) text = '這顆走不了，可以不移動、直接在它旁邊蓋牆';
+    else text = selMoves.some(m => m.brk) ? '點亮點移動（紅點＝要先拆路上的一道牆）' : '點亮點移動';
+  } else if (s.step === 'wall') text = '點綠色位置蓋一道牆';
   hint.textContent = text;
 
   // 控制
   const ctl = [];
-  if (myTurn && s.step === 'wall') {
-    const brk = W.breakable(s);
-    if (brk.length) ctl.push(ui.breakMode
-      ? '<button class="btn ghost" data-ui="nobreak">取消拆牆</button>'
-      : `<button class="btn danger" data-ui="break">拆牆（剩 ${s.breaks[me.side]} 次）</button>`);
-    if (!W.buildable(s).length && !ui.breakMode) ctl.push('<button class="btn primary" data-ui="skipwall">不蓋牆，結束回合</button>');
+  if (myTurn && s.step === 'move') {
+    if (ui.pend) {
+      ctl.push('<button class="btn danger" data-ui="dobreak">拆牆並移動</button>');
+      ctl.push('<button class="btn ghost" data-ui="nobreak">取消</button>');
+    } else if (ui.sel >= 0) {
+      if (s.noMove) ctl.push('<button class="btn primary" data-ui="pick">不移動，在這顆旁邊蓋牆</button>');
+      ctl.push('<button class="btn ghost" data-ui="desel">重選棋子</button>');
+    }
   }
-  if (myTurn && s.step === 'move' && ui.sel >= 0) ctl.push('<button class="btn ghost" data-ui="desel">重選棋子</button>');
   if (s.phase === 'over' && ui.viewBoard) ctl.push('<button class="btn primary" data-ui="showres">看結果</button>');
   $('controls').innerHTML = ctl.join('');
 
@@ -431,10 +436,10 @@ function renderWall(s, myTurn) {
     if (last.skipped) info = `${esc(who)} 超時，回合跳過`;
     else {
       const bits = [];
+      if (last.brk) bits.push('拆掉一道牆穿過');
       if (last.move) bits.push(`移動${kindName(s.pieces[last.move.i].kind)}`);
-      else bits.push('沒有可走的步');
-      if (last.brk) bits.push('拆了一道牆');
-      bits.push(last.wall ? '蓋了一道牆' : '沒有蓋牆');
+      else bits.push('沒有移動');
+      bits.push(last.wall ? '蓋了一道牆' : '沒有地方蓋牆');
       info = `${esc(who)}：${bits.join('，')}`;
     }
   }
@@ -445,16 +450,16 @@ function renderWall(s, myTurn) {
 function onWallTap(e) {
   const s = doc && doc.state;
   if (!s || s.game !== 'wall' || !isMyTurn(s)) return;
+  if (ui.pend) return;   // 等待確認拆牆
   const slot = e.target.closest('[data-slot]');
-  if (slot) { conn.act({ t: ui.breakMode ? 'break' : 'wall', k: slot.dataset.slot }); ui.breakMode = false; return; }
+  if (slot) { conn.act({ t: 'wall', k: slot.dataset.slot }); return; }
   const pieceEl = e.target.closest('[data-piece]');
   if (pieceEl) {
     const i = Number(pieceEl.dataset.piece);
     const p = s.pieces[i];
     if (p.owner !== me.side) return;
-    if (s.step === 'pick') { conn.act({ t: 'pick', i }); return; }
     if (s.step === 'move') {
-      if (!W.movesFor(s, i).length) { toast('這顆棋子沒辦法走剛好 2 格'); return; }
+      if (!W.movesFor(s, i).length && !s.noMove) { toast('這顆棋子現在走不了'); return; }
       ui.sel = ui.sel === i ? -1 : i;
       render();
     }
@@ -465,8 +470,10 @@ function onWallTap(e) {
   const [r, c] = cellEl.dataset.cell.split(',').map(Number);
   if (s.phase === 'place') { conn.act({ t: 'place', r, c }); return; }
   if (s.step === 'move' && ui.sel >= 0) {
-    if (W.movesFor(s, ui.sel).some(m => m.r === r && m.c === c)) { conn.act({ t: 'move', i: ui.sel, r, c }); ui.sel = -1; }
-    else { ui.sel = -1; render(); }
+    const m = W.movesFor(s, ui.sel).find(x => x.r === r && x.c === c);
+    if (!m) { ui.sel = -1; render(); return; }
+    if (m.brk) { ui.pend = { i: ui.sel, r, c, brk: m.brk }; render(); return; }
+    conn.act({ t: 'move', i: ui.sel, r, c }); ui.sel = -1;
   }
 }
 
@@ -645,9 +652,13 @@ function onControl(e) {
   if (!b || !doc) return;
   const s = doc.state;
   switch (b.dataset.ui) {
-    case 'break': ui.breakMode = true; render(); break;
-    case 'nobreak': ui.breakMode = false; render(); break;
-    case 'skipwall': conn.act({ t: 'skipwall' }); break;
+    case 'dobreak': {
+      const p = ui.pend; ui.pend = null; ui.sel = -1;
+      if (p) conn.act({ t: 'move', i: p.i, r: p.r, c: p.c, brk: p.brk });
+      break;
+    }
+    case 'nobreak': ui.pend = null; render(); break;
+    case 'pick': { const i = ui.sel; ui.sel = -1; if (i >= 0) conn.act({ t: 'pick', i }); break; }
     case 'desel': ui.sel = -1; render(); break;
     case 'showres': ui.viewBoard = false; render(); break;
     case 'propose': {
