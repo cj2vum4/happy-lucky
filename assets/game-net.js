@@ -12,7 +12,7 @@
 
 const SB_URL = 'https://cmwtceczabbszhdgvwcj.supabase.co';
 const SB_KEY = 'sb_publishable_hDrADaLoZfAGDJH1i_JeHw_OSv_oqAu';
-const VERSION = '2026-12-20.4';
+const VERSION = '2026-12-20.5';
 const RULES_VERSION = () => (window.HLGameRules && window.HLGameRules.VERSION) || '?';
 const SESSION_KEY = 'hl-game-session';
 const CLIENT_KEY = 'hl-game-client';
