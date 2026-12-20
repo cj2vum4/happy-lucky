@@ -176,7 +176,7 @@
             <li>圓形走 L 型時，兩條路線只要有一條通就能走：路上沒有牆、而且中間經過的那一格沒有棋子。兩條都被擋住才走不了。</li>
           </ul>
         </li>
-        <li><b>蓋牆</b>：在剛移動那顆棋子的四邊選一邊蓋牆。外框不能蓋；四邊都沒地方就免蓋。</li>
+        <li><b>蓋牆</b>：在剛移動那顆棋子的四邊選一邊蓋牆。外框不能蓋；四邊都沒地方就免蓋。蓋牆前可以按「撤銷移動」重走（有拆牆也會一起還原），但 30 秒照算。</li>
       </ol>
       <ul>
         <li>不拆牆就走不了、但還有拆牆次數時，這回合一定要拆一道路上的牆穿過去。</li>
@@ -228,7 +228,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.8';
+window.GAME_BUILD = '2026-12-20.9';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();

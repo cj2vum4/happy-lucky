@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.8';
+const UI_VERSION = '2026-12-20.9';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -446,11 +446,12 @@ function renderWall(s, myTurn) {
       ? '不拆牆就走不了：這回合一定要拆一道路上的牆穿過去'
       : '選一顆棋子：方形直走 1～2 格；圓形走 1 格，或 L 型走 2 格（先直再橫）';
     else text = selMoves.some(m => m.brk) ? '點亮點移動（紅點＝要先拆路上的一道牆）' : '點亮點移動';
-  } else if (s.step === 'wall') text = '點綠色位置蓋一道牆';
+  } else if (s.step === 'wall') text = '點綠色位置蓋一道牆（走錯了可以撤銷移動）';
   hint.textContent = text;
 
   // 控制
   const ctl = [];
+  if (myTurn && s.step === 'wall') ctl.push('<button class="btn ghost" data-ui="undo">↶ 撤銷移動</button>');
   if (myTurn && s.step === 'move') {
     if (ui.pend) {
       ctl.push(`<button class="btn danger" data-ui="dobreak"${ui.pend.brk ? '' : ' disabled'}>拆牆並移動</button>`);
@@ -724,6 +725,7 @@ function onControl(e) {
       break;
     }
     case 'nobreak': ui.pend = null; render(); break;
+    case 'undo': ui.sel = -1; conn.act({ t: 'undo' }); break;
     case 'desel': ui.sel = -1; render(); break;
     case 'showres': ui.viewBoard = false; render(); break;
     case 'propose': if (ui.picks.length === 3) conn.act({ t: 'propose', cells: ui.picks.slice() }); break;

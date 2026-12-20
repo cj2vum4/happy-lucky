@@ -248,6 +248,16 @@ const Wall = (() => {
       toWallStep(s, now);
       return s;
     }
+    if (a.t === 'undo') {
+      // 蓋牆前反悔：棋子、拆掉的牆、拆牆次數都還原，回到選棋子；計時照走
+      if (s.step !== 'wall' || !s.snap) throw new Error('現在不能撤銷');
+      s.pieces = clone(s.snap.pieces); s.walls = clone(s.snap.walls); s.breaks = s.snap.breaks.slice();
+      if (s.cur && s.cur.brk) s.log.push({ t: 'unbreak', side, k: s.cur.brk });
+      s.cur = { move: null, brk: null, wall: null };
+      s.moved = -1;
+      s.step = 'move';
+      return s;
+    }
     if (a.t === 'wall') {
       if (s.step !== 'wall') throw new Error('現在不能蓋牆');
       if (!buildable(s).includes(a.k)) throw new Error('這裡不能蓋牆');
@@ -489,7 +499,7 @@ const Gomoku = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.8';
+const VERSION = '2026-12-20.9';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;
