@@ -302,4 +302,7 @@ button { font-family: inherit; color: inherit; }
 .wcell.target.brk::after { background: transparent; border: 3px solid var(--err); inset: 26%; }
 .wcell.chosen { box-shadow: inset 0 0 0 3px var(--err); }
 .wwall.tobreak { background: var(--err) !important; animation: blink .6s infinite alternate; z-index: 5; }
+.wwall.tobreak.picked { animation: none; box-shadow: 0 0 0 3px #ffe27a; }
+.wwall.tobreak.unpicked { animation: none; opacity: .35; }
+.wbrkpick { position: absolute; z-index: 7; cursor: pointer; }
 @keyframes blink { from { opacity: 1; } to { opacity: .25; } }

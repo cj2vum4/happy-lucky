@@ -44,16 +44,22 @@ const Wall = (() => {
     return s.pieces.some(p => p && p.r === r && p.c === c);
   }
 
-  // 斜走一步經過的格角：角旁四道邊上的牆（任一道就擋住）
-  function cornerWalls(walls, r, c, dr, dc) {
-    const rr = Math.min(r, r + dr), cc = Math.min(c, c + dc);
-    return [`h${rr}_${cc}`, `h${rr}_${cc + 1}`, `v${rr}_${cc}`, `v${rr + 1}_${cc}`].filter(k => walls[k]);
+  // 斜走一步的兩條路線：先上下再左右、先左右再上下
+  //   每條回傳 { mid: 經過的格子, walls: 路上的牆 }；經過的格子有棋子 → 這條路線不通
+  function diagPaths(s, r, c, dr, dc) {
+    return [[r + dr, c], [r, c + dc]].map(([mr, mc]) => ({
+      mid: { r: mr, c: mc },
+      blocked: occupied(s, mr, mc),
+      walls: [edgeKey(r, c, mr, mc), edgeKey(mr, mc, r + dr, c + dc)].filter(k => s.walls[k])
+    }));
   }
 
   // 某顆棋子的所有落點：
   //   方形：上下左右直線走 1 或 2 格；圓形：斜走 1 格（像象棋的相，只在九宮格內）
+  //   圓形斜走 = 先上下再左右，或先左右再上下；任一條路線通就能走（經過的格子要空、路上沒牆）
   //   經過與落點的格子都要空；路上的牆擋住
   //   brk：路上剛好只有一道牆、且還有拆牆次數時，可以拆掉它穿過去（行動前拆）
+  //        圓形兩條路線各剩一道牆時，會有兩個 brk 選項（同一落點，選要拆哪一道）
   function movesFor(s, idx, side) {
     const p = s.pieces[idx];
     if (!p) return [];
@@ -80,15 +86,17 @@ const Wall = (() => {
       for (const [dr, dc] of DIAG) {
         const r = p.r + dr, c = p.c + dc;
         if (!inB(r, c) || occupied(s, r, c)) continue;
-        push(r, c, cornerWalls(s.walls, p.r, p.c, dr, dc));
+        const paths = diagPaths(s, p.r, p.c, dr, dc).filter(x => !x.blocked);
+        if (paths.some(x => x.walls.length === 0)) { push(r, c, []); continue; }
+        paths.forEach(x => { if (x.walls.length === 1) push(r, c, x.walls); });
       }
     }
     return out;
   }
 
-  // 不靠拆牆就能走的步
+  // 這一方有沒有任何一步可走（含拆牆穿過）
   function anyMove(s, side) {
-    return s.pieces.some((p, i) => p && p.owner === side && movesFor(s, i).some(m => !m.brk));
+    return s.pieces.some((p, i) => p && p.owner === side && movesFor(s, i).length > 0);
   }
 
   // 連通區域：回傳 { id: 每格所屬區域編號, size: [...] }
@@ -143,17 +151,31 @@ const Wall = (() => {
     return {
       game: 'wall', size: N, phase: 'place', first, turn: first, placed: 0,
       pieces: [], walls: {}, breaks: [1, 1],
-      step: null, moved: -1, noMove: false, snap: null,
+      step: null, moved: -1, snap: null, skips: [], stuckRun: 0,
       turnNo: 0, log: [], last: null, result: null,
       deadline: 0
     };
   }
 
+  function gameOver(s, sc, extra) {
+    s.phase = 'over'; s.step = null; s.deadline = 0;
+    s.result = Object.assign({ pts: sc.pts, winner: sc.pts[0] === sc.pts[1] ? -1 : (sc.pts[0] > sc.pts[1] ? 0 : 1) }, extra || {});
+  }
+
+  // 輪到某方：兩顆都完全走不了（連拆牆都過不去）→ 整回合自動跳過；雙方連續都卡住 → 提前結束計分
   function startTurn(s, side, now) {
     s.turn = side;
     s.turnNo++;
     s.moved = -1;
-    s.noMove = !anyMove(s, side);   // 沒有一般步：可以選一顆直接蓋牆（或用拆牆穿過）
+    if (!anyMove(s, side)) {
+      s.skips.push(side);
+      s.log.push({ t: 'stuck', side });
+      s.stuckRun = (s.stuckRun || 0) + 1;
+      if (s.stuckRun >= 2) { gameOver(s, score(s), { stuck: true }); return; }
+      startTurn(s, 1 - side, now);
+      return;
+    }
+    s.stuckRun = 0;
     s.step = 'move';
     s.snap = { pieces: clone(s.pieces), walls: clone(s.walls), breaks: s.breaks.slice() };
     s.cur = { move: null, brk: null, wall: null };
@@ -164,15 +186,12 @@ const Wall = (() => {
     s.last = Object.assign({ side: s.turn, skipped: !!skipped }, s.cur || {});
     const sc = score(s);
     s.score = sc.pts;
-    if (sc.separated) {
-      s.phase = 'over'; s.step = null; s.deadline = 0;
-      s.result = { pts: sc.pts, winner: sc.pts[0] === sc.pts[1] ? -1 : (sc.pts[0] > sc.pts[1] ? 0 : 1) };
-      return;
-    }
+    s.skips = [];
+    if (sc.separated) { gameOver(s, sc); return; }
     startTurn(s, 1 - s.turn, now);
   }
 
-  // 已移動（或無步可走時選定）的棋子，現在可以蓋牆的邊
+  // 剛移動的棋子，現在可以蓋牆的邊
   function buildable(s) {
     const p = s.pieces[s.moved];
     if (!p) return [];
@@ -206,9 +225,10 @@ const Wall = (() => {
       if (s.step !== 'move') throw new Error('這回合已經移動過了');
       const p = s.pieces[a.i];
       if (!p || p.owner !== side) throw new Error('不是你的棋子');
-      const opt = movesFor(s, a.i).find(m => m.r === a.r && m.c === a.c);
-      if (!opt) throw new Error('不能走到那裡');
-      if (opt.brk && a.brk !== opt.brk) throw new Error('這一步要先拆牆才能過去');
+      const opts = movesFor(s, a.i).filter(m => m.r === a.r && m.c === a.c);
+      if (!opts.length) throw new Error('不能走到那裡');
+      const opt = opts.find(m => !m.brk) || opts.find(m => m.brk === a.brk);
+      if (!opt) throw new Error('這一步要先拆牆才能過去');
       if (opt.brk) {
         delete s.walls[opt.brk];
         s.breaks[side]--;
@@ -217,15 +237,6 @@ const Wall = (() => {
       }
       s.cur.move = { i: a.i, from: { r: p.r, c: p.c }, to: { r: a.r, c: a.c } };
       p.r = a.r; p.c = a.c;
-      s.moved = a.i;
-      toWallStep(s, now);
-      return s;
-    }
-    if (a.t === 'pick') {
-      // 兩顆都沒有一般步可走：跳過移動，選一顆在旁邊蓋牆
-      if (s.step !== 'move' || !s.noMove) throw new Error('還有棋子可以走，不能跳過移動');
-      const p = s.pieces[a.i];
-      if (!p || p.owner !== side) throw new Error('不是你的棋子');
       s.moved = a.i;
       toWallStep(s, now);
       return s;
@@ -254,13 +265,14 @@ const Wall = (() => {
       return next;
     }
     if (s.snap) { s.pieces = s.snap.pieces; s.walls = s.snap.walls; s.breaks = s.snap.breaks; }
+    s.skips = [];
     s.log.push({ t: 'timeout', phase: 'move', side: s.turn });
     s.cur = { move: null, brk: null, wall: null };
     endTurn(s, now, true);
     return s;
   }
 
-  return { N, init, apply, timeout, movesFor, anyMove, buildable, score, placeSlot, sideKey, edgeKey, cornerWalls, regions, SIDES };
+  return { N, init, apply, timeout, movesFor, anyMove, buildable, score, placeSlot, sideKey, edgeKey, diagPaths, regions, SIDES };
 })();
 
 /* ============================================================
@@ -469,7 +481,7 @@ const Gomoku = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.5';
+const VERSION = '2026-12-20.6';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;
