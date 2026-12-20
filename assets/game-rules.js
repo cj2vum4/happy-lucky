@@ -194,7 +194,8 @@ const Wall = (() => {
     const sc = score(s);
     s.score = sc.pts;
     s.skips = [];
-    if (sc.separated) { gameOver(s, sc); return; }
+    // 地盤分開、而且雙方都沒有拆牆次數了才結束（還有人能拆牆就繼續下）
+    if (sc.separated && !s.breaks[0] && !s.breaks[1]) { gameOver(s, sc); return; }
     startTurn(s, 1 - s.turn, now);
   }
 
@@ -499,7 +500,7 @@ const Gomoku = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.10';
+const VERSION = '2026-12-20.11';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;

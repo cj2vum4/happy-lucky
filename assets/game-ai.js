@@ -8,7 +8,7 @@
 (function (root) {
 'use strict';
 
-const VERSION = '2026-12-20.10';
+const VERSION = '2026-12-20.11';
 
 const WallAI = (() => {
   const N = 7, CELLS = N * N;
@@ -169,7 +169,8 @@ const WallAI = (() => {
     }
     return size;
   }
-  // 依區域判斷：回傳 { separated, pts:[p0,p1], mask: 每區域的擁有者 bitmask }
+  // 依區域判斷：回傳 { separated, over, pts:[p0,p1], mask: 每區域的擁有者 bitmask }
+  //   over = 分開而且雙方都沒有拆牆次數（規則上的結束條件）
   function regionScore(g) {
     const size = regions(g);
     const mask = new Uint8Array(size.length);
@@ -181,7 +182,7 @@ const WallAI = (() => {
       if (mask[r] & 1) pts[0] += size[r];
       if (mask[r] & 2) pts[1] += size[r];
     }
-    return { separated, pts, mask, size };
+    return { separated, over: separated && !g.breaks[0] && !g.breaks[1], pts, mask, size };
   }
 
   // 某顆棋子走到每一格要幾回合（照它的走法、不拆牆、其他棋子當障礙）
@@ -231,7 +232,7 @@ const WallAI = (() => {
   // 靜態評估（以 side 的角度，正 = 對 side 有利）；toMove = 下一手輪到誰
   function evaluate(g, side, toMove) {
     const rs = regionScore(g);
-    if (rs.separated) return terminalValue(rs.pts, side);
+    if (rs.over) return terminalValue(rs.pts, side);
     const opp = 1 - side;
     let mine = 0, theirs = 0;
     // 已封閉、只有單方棋子的區域：確定的分數
@@ -292,7 +293,7 @@ const WallAI = (() => {
         const u = doTurn(g, side, t);
         let v;
         const rs = regionScore(g);
-        if (rs.separated) v = terminalValue(rs.pts, side);
+        if (rs.over) v = terminalValue(rs.pts, side);
         else v = -negamax(1 - side, depth - 1, -beta, -alpha, false);
         undoTurn(g, side, t, u);
         if (v > best) best = v;
@@ -322,7 +323,7 @@ const WallAI = (() => {
         for (const t of rootTurns) {
           const u = doTurn(g, rootSide, t);
           const rs = regionScore(g);
-          const v = rs.separated ? terminalValue(rs.pts, rootSide) : -negamax(1 - rootSide, depth - 1, -Infinity, opts.exact ? Infinity : -alpha, false);
+          const v = rs.over ? terminalValue(rs.pts, rootSide) : -negamax(1 - rootSide, depth - 1, -Infinity, opts.exact ? Infinity : -alpha, false);
           undoTurn(g, rootSide, t, u);
           t.next = v;
           if (v > alpha) alpha = v;

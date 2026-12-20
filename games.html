@@ -210,7 +210,8 @@
       </ul>
       <h4>結束與計分</h4>
       <ul>
-        <li>沒有任何區域同時有雙方棋子時，遊戲結束。</li>
+        <li>沒有任何區域同時有雙方棋子，<b>而且雙方的拆牆次數都用完</b>時，遊戲結束。</li>
+        <li>地盤已經分開、但還有人能拆牆時，遊戲繼續；拆牆後又連通就繼續搶地盤。</li>
         <li>雙方連續都因為走不了而跳過時，遊戲提前結束，照當下的區域計分（同一區域有雙方棋子時兩邊都算）。</li>
         <li>自己棋子所在區域的格數加總（同一區域只算一次），多的人贏，相同就平手。</li>
       </ul>
@@ -253,7 +254,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.10';
+window.GAME_BUILD = '2026-12-20.11';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();

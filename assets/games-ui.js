@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.10';
+const UI_VERSION = '2026-12-20.11';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -247,7 +247,7 @@ function connectLocal(opts) {
     state: engine.init(opts.initOpts || {}), players: [{ id: meInfo.id, name: opts.name }, { id: 'cpu', name: '電腦' }],
     seq: 0, paused: false, initOpts: opts.initOpts || {}
   };
-  d.players[0].name = opts.name;
+  d.players[0] = { id: meInfo.id, name: opts.name };   // 這支手機就是玩家本人
   d.state.deadline = 0;              // 跟電腦玩不計時
   d.thinking = false;
   let closed = false, reqId = 0, worker = null, timers = [];
@@ -652,6 +652,11 @@ function renderWall(s, myTurn) {
       bits.push(last.wall ? '蓋了一道牆' : '沒有地方蓋牆');
       info = `${esc(who)}：${bits.join('，')}`;
     }
+  }
+  if (s.phase === 'move' && W.score(s).separated) {
+    const who = [0, 1].filter(x => s.breaks[x] > 0).map(x => esc(sideLabel(x))).join('、');
+    const note = `<span class="sep-note">地盤已經分開，但 ${who} 還能拆牆，遊戲繼續</span>`;
+    info = info ? `${info}<br>${note}` : note;
   }
   if (s.skips && s.skips.length) {
     const sk = [...new Set(s.skips)].map(x => `${esc(sideLabel(x))}：兩顆棋子都走不了，回合自動跳過`).join('<br>');
