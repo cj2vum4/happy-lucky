@@ -265,17 +265,19 @@ const Wall = (() => {
 
 /* ============================================================
    押注五子
-   - 15×15，board[i] = -1 空 / 0 黑 / 1 白
+   - 15×15（下在線的交叉點），board[i] = -1 空 / 0 黑 / 1 白
    - colorOf[side]：side 執的顏色；黑先出題，之後每回合輪流
-   - 出題：連續斜線 3 格（↘ 或 ↗），3 格皆空
-   - 暗標：雙方各出 1..持有點數；高者得 3 格；同價 → 非出題者（後手）得
-   - 點數：雙方出價都扣掉，剩下 floor(/2) 留下回合，下回合 +10；開局 10
-   - 剛好 5 連才贏；找不到可出題的 3 格 → 平手
+   - 出題：出題者依序點選連續斜線（↘ 或 ↗）上的 3 個空格，點的順序 = 標的順序
+   - 逐格暗標：一格一格標，雙方同時秘密出價，高者在該格放自己的棋子；同價 → 非出題者（後手）得
+   - 點數：3 格共用本回合持有點數；每格至少 1，且要替後面還沒標的格子各留 1
+           3 格標完後：雙方剩下的點數 floor(/2) 留下回合，下回合 +10；開局 10
+   - 3 格都標完才判定：剛好 5 連獲勝（6 連以上不算）；雙方都剛好 5 連 → 平手
+   - 找不到可出題的 3 格 → 平手
    - 暗標以 commit（sha256(bid:salt)）→ reveal 兩段進行，由網路層驗證雜湊
    ============================================================ */
 const Gomoku = (() => {
   const N = 15;
-  const START = 10, INCOME = 10, REVEAL_MS = 10000;
+  const START = 10, INCOME = 10, REVEAL_MS = 10000, CELLS = 3;
   const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
   const inB = (r, c) => r >= 0 && r < N && c >= 0 && c < N;
 
@@ -289,6 +291,15 @@ const Gomoku = (() => {
   function tripleOk(board, cells) {
     return !!cells && cells.every(i => board[i] === -1);
   }
+  // 任意順序的 3 格是否為連續斜線
+  function isDiagTriple(cells) {
+    if (!Array.isArray(cells) || cells.length !== 3 || new Set(cells).size !== 3) return false;
+    if (!cells.every(i => Number.isInteger(i) && i >= 0 && i < N * N)) return false;
+    const pts = cells.map(i => [Math.floor(i / N), i % N]).sort((a, b) => a[0] - b[0]);
+    const d1 = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]];
+    const d2 = [pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]];
+    return d1[0] === 1 && d2[0] === 1 && Math.abs(d1[1]) === 1 && d1[1] === d2[1];
+  }
   function anyTriple(board) {
     for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
       if (tripleOk(board, triple(r, c, 'dr')) || tripleOk(board, triple(r, c, 'ur'))) return true;
@@ -299,6 +310,7 @@ const Gomoku = (() => {
   // 剛好 5 連：回傳連線格子，沒有回傳 null
   function exactFive(board, color, from) {
     for (const i of from) {
+      if (board[i] !== color) continue;
       const r0 = Math.floor(i / N), c0 = i % N;
       for (const [dr, dc] of DIRS) {
         let r = r0, c = c0;
@@ -318,39 +330,55 @@ const Gomoku = (() => {
       colorOf: blackSide === 0 ? [0, 1] : [1, 0],
       proposer: 0,             // 這回合出題的顏色（0 黑 / 1 白）
       board: new Array(N * N).fill(-1),
-      pts: [START, START],     // 依顏色：本回合持有點數
-      cells: null, commits: [null, null], bids: [null, null],
+      pts: [START, START],     // 依顏色：本回合開始時持有的點數
+      spent: [0, 0],           // 依顏色：本回合已經出掉的點數
+      cells: null, idx: 0,     // 出題的 3 格（依標的順序）與目前標到第幾格
+      cellRes: [],             // 本回合每格結果 { cell, bids, win, tie, auto }
+      commits: [null, null], bids: [null, null], autoBid: null,
       last: null, history: [], result: null,
       deadline: 0
     };
   }
 
   const sideOfColor = (s, color) => (s.colorOf[0] === color ? 0 : 1);
-
-  function begin(s, now) {
-    s.deadline = now + TURN_MS;
+  // 這一格最多可以出多少（要替後面的格子各留 1）
+  function maxBid(s, color) {
+    return s.pts[color] - s.spent[color] - (CELLS - 1 - s.idx);
   }
 
-  function resolve(s, now) {
-    const [b0, b1] = s.bids;   // 依顏色
-    const proposer = s.proposer;
-    let win;
-    if (b0 > b1) win = 0; else if (b1 > b0) win = 1; else win = 1 - proposer;
-    s.cells.forEach(i => { s.board[i] = win; });
-    const before = s.pts.slice();
-    s.pts = [0, 1].map(col => Math.floor((before[col] - s.bids[col]) / 2) + INCOME);
-    const rec = { round: s.round, proposer, cells: s.cells.slice(), bids: s.bids.slice(), hold: before, win, tie: b0 === b1, auto: s.autoBid ? s.autoBid.slice() : [false, false] };
+  function begin(s, now) { s.deadline = now + TURN_MS; }
+
+  // 一格標完：放棋子；3 格都標完才結算點數與勝負
+  function resolveCell(s, now) {
+    const [b0, b1] = s.bids;
+    const win = b0 > b1 ? 0 : b1 > b0 ? 1 : 1 - s.proposer;
+    const cell = s.cells[s.idx];
+    s.board[cell] = win;
+    s.spent = [s.spent[0] + b0, s.spent[1] + b1];
+    s.cellRes.push({ cell, bids: [b0, b1], win, tie: b0 === b1, auto: s.autoBid ? s.autoBid.slice() : [false, false] });
+    s.commits = [null, null]; s.bids = [null, null]; s.autoBid = null;
+    if (s.idx < CELLS - 1) {
+      s.idx++;
+      s.phase = 'bid';
+      begin(s, now);
+      return;
+    }
+    // 回合結束
+    const hold = s.pts.slice();
+    const rec = { round: s.round, proposer: s.proposer, cells: s.cells.slice(), hold, spent: s.spent.slice(), res: s.cellRes };
     s.history.push(rec);
     s.last = rec;
-    const five = exactFive(s.board, win, s.cells);
-    s.cells = null; s.commits = [null, null]; s.bids = [null, null]; s.autoBid = null;
-    if (five) {
+    s.pts = [0, 1].map(col => Math.floor((hold[col] - s.spent[col]) / 2) + INCOME);
+    const fives = [0, 1].map(col => exactFive(s.board, col, s.cells));
+    s.cells = null; s.idx = 0; s.spent = [0, 0]; s.cellRes = [];
+    if (fives[0] || fives[1]) {
       s.phase = 'over'; s.deadline = 0;
-      s.result = { winner: win, line: five };
+      if (fives[0] && fives[1]) s.result = { winner: -1, line: fives[0].concat(fives[1]), both: true };
+      else s.result = { winner: fives[0] ? 0 : 1, line: fives[0] || fives[1] };
       return;
     }
     s.round++;
-    s.proposer = 1 - proposer;
+    s.proposer = 1 - s.proposer;
     if (!anyTriple(s.board)) {
       s.phase = 'over'; s.deadline = 0;
       s.result = { winner: -1, line: null };
@@ -368,17 +396,17 @@ const Gomoku = (() => {
     if (a.t === 'propose') {
       if (s.phase !== 'propose') throw new Error('現在不是出題時間');
       if (color !== s.proposer) throw new Error('這回合不是你出題');
-      const cells = triple(a.r, a.c, a.dir);
-      if (!tripleOk(s.board, cells)) throw new Error('要選連續斜線上的 3 個空格');
-      s.cells = cells;
+      const cells = (a.cells || []).map(Number);
+      if (!isDiagTriple(cells) || !tripleOk(s.board, cells)) throw new Error('要選連續斜線上的 3 個空格');
+      s.cells = cells; s.idx = 0; s.spent = [0, 0]; s.cellRes = [];
       s.phase = 'bid';
-      s.commits = [null, null];
+      s.commits = [null, null]; s.bids = [null, null];
       begin(s, now);
       return s;
     }
     if (a.t === 'commit') {
       if (s.phase !== 'bid') throw new Error('現在不是出價時間');
-      if (s.commits[color]) throw new Error('已經出價了');
+      if (s.commits[color]) throw new Error('這一格已經出價了');
       if (typeof a.h !== 'string' || a.h.length < 16) throw new Error('出價資料不完整');
       s.commits[color] = a.h;
       if (s.commits[0] && s.commits[1]) { s.phase = 'reveal'; s.deadline = now + REVEAL_MS; }
@@ -389,9 +417,9 @@ const Gomoku = (() => {
       if (s.phase !== 'reveal') throw new Error('現在不是公開時間');
       if (s.bids[color] != null) return s;
       let bid = Math.floor(Number(a.bid));
-      if (!(bid >= 1 && bid <= s.pts[color]) || a.bad) bid = 1;
+      if (!(bid >= 1 && bid <= maxBid(s, color)) || a.bad) bid = 1;
       s.bids[color] = bid;
-      if (s.bids[0] != null && s.bids[1] != null) resolve(s, now);
+      if (s.bids[0] != null && s.bids[1] != null) resolveCell(s, now);
       return s;
     }
     throw new Error('未知動作');
@@ -400,9 +428,11 @@ const Gomoku = (() => {
   function randomTriple(board) {
     const opts = [];
     for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
-      for (const dir of ['dr', 'ur']) if (tripleOk(board, triple(r, c, dir))) opts.push({ r, c, dir });
+      for (const dir of ['dr', 'ur']) { const t = triple(r, c, dir); if (tripleOk(board, t)) opts.push(t); }
     }
-    return opts.length ? opts[rand(opts.length)] : null;
+    if (!opts.length) return null;
+    const t = opts[rand(opts.length)];
+    return rand(2) ? t : t.slice().reverse();
   }
 
   // 時間到：出題 → 隨機出題；出價 → 沒出價的人自動出 1；公開 → 沒公開的當 1
@@ -411,27 +441,26 @@ const Gomoku = (() => {
     if (s.phase === 'propose') {
       const t = randomTriple(s.board);
       if (!t) { s.phase = 'over'; s.result = { winner: -1, line: null }; s.deadline = 0; return s; }
-      s = apply(s, sideOfColor(s, s.proposer), { t: 'propose', ...t }, now);
+      s = apply(s, sideOfColor(s, s.proposer), { t: 'propose', cells: t }, now);
       s.autoPropose = true;
       return s;
     }
     if (s.phase === 'bid') {
       s.autoBid = [!s.commits[0], !s.commits[1]];
-      // 沒出價的直接定為 1，已出價的仍走公開流程
       [0, 1].forEach(col => { if (!s.commits[col]) { s.commits[col] = 'auto'; s.bids[col] = 1; } });
       s.phase = 'reveal'; s.deadline = now + REVEAL_MS;
-      if (s.bids[0] != null && s.bids[1] != null) resolve(s, now);
+      if (s.bids[0] != null && s.bids[1] != null) resolveCell(s, now);
       return s;
     }
     if (s.phase === 'reveal') {
       [0, 1].forEach(col => { if (s.bids[col] == null) s.bids[col] = 1; });
-      resolve(s, now);
+      resolveCell(s, now);
       return s;
     }
     return s;
   }
 
-  return { N, START, INCOME, init, apply, timeout, triple, tripleOk, anyTriple, exactFive, sideOfColor, randomTriple };
+  return { N, START, INCOME, CELLS, init, apply, timeout, triple, tripleOk, isDiagTriple, anyTriple, exactFive, sideOfColor, maxBid, randomTriple };
 })();
 
 const API = { TURN_MS, wall: Wall, gomoku: Gomoku };

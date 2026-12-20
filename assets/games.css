@@ -216,14 +216,20 @@ button { font-family: inherit; color: inherit; }
 }
 .gline { position: absolute; background: rgba(80,52,20,.55); pointer-events: none; }
 .gstar { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(80,52,20,.8); pointer-events: none; }
-.gstone { position: absolute; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }
+.gstone { position: absolute; border-radius: 50%; pointer-events: none; }
 .gstone.b { background: radial-gradient(circle at 35% 30%, #666, #111 70%); box-shadow: 1px 1px 2px rgba(0,0,0,.4); }
 .gstone.w { background: radial-gradient(circle at 35% 30%, #fff, #d6d6d6 75%); box-shadow: 1px 1px 2px rgba(0,0,0,.35); }
 .gstone.fresh::after { content: ''; position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; transform: translate(-50%, -50%); border-radius: 50%; background: var(--pea); }
 .gstone.win { box-shadow: 0 0 0 3px #ffd34d, 1px 1px 2px rgba(0,0,0,.4); }
-.gmark { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
-.gmark.offer { border: 3px solid var(--pea-dark); background: rgba(232,135,158,.35); animation: pulse 0.9s infinite alternate; }
-.gmark.preview { border: 3px dashed var(--coffee); background: rgba(255,255,255,.45); }
+.gmark {
+  position: absolute; border-radius: 50%; pointer-events: none; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; line-height: 1;
+}
+.gmark.offer.cur { border: 3px solid var(--pea-dark); background: rgba(232,135,158,.45); color: var(--pea-dark); animation: pulse 0.9s infinite alternate; }
+.gmark.offer.next { border: 2px dashed var(--pea-dark); background: rgba(255,255,255,.5); color: var(--pea-dark); opacity: .8; }
+.gmark.preview { border: 3px dashed var(--coffee); background: rgba(255,255,255,.6); color: var(--coffee); }
+.bid-cell { text-align: center; font-size: 13px; margin-bottom: 6px; color: var(--coffee-light); }
+.bid-cell b { color: var(--coffee); font-size: 15px; }
 .gtap { position: absolute; inset: 0; z-index: 5; cursor: pointer; }
 
 /* 控制區 */

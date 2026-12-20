@@ -11,7 +11,7 @@ const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子' };
 const COLOR_NAMES = ['黑', '白'];
 
 let conn = null, doc = null, me = null, game = null;
-const ui = { sel: -1, pend: null, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
+const ui = { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
 
 /* ---------- 小工具 ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -135,7 +135,7 @@ function openRules(g) {
 function enterRoom(g, room, role, initOpts) {
   if (conn) conn.leave(false);
   game = g; doc = null; me = null;
-  Object.assign(ui, { sel: -1, pend: null, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  Object.assign(ui, { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `房號 ${room}`;
   $('roomCode').textContent = `房號 ${room}`;
@@ -243,7 +243,7 @@ function renderPlayers(s) {
       const col = s.colorOf[side];
       icon = `<span class="stone-ic ${col === 0 ? 'b' : 'w'}"></span>`;
       meta = `${COLOR_NAMES[col]}棋`;
-      big = `${s.pts[col]}<small style="font-size:11px">點</small>`;
+      big = `${s.pts[col] - (s.spent ? s.spent[col] : 0)}<small style="font-size:11px">點</small>`;
       if (s.phase !== 'over' && s.proposer === col) tag = '<span class="ptag">出題</span>';
     }
     const who = !p ? '等待加入' : esc(p.name) + (me.side === side ? '<small style="font-size:11px;font-weight:400">（你）</small>' : '');
@@ -289,9 +289,9 @@ function renderResult(s) {
   if (s.game === 'wall') {
     detail = `${esc(nameOf(0))}　${s.result.pts[0]} 格<br>${esc(nameOf(1))}　${s.result.pts[1]} 格`;
   } else if (winSide === -1) {
-    detail = '棋盤上已經找不到可以出題的斜線 3 格';
+    detail = s.result.both ? '雙方在同一回合都剛好連成五顆' : '棋盤上已經找不到可以出題的斜線 3 格';
   } else {
-    detail = `${esc(nameOf(winSide))}（${COLOR_NAMES[s.result.winner]}）剛好連成五顆<br>共 ${s.history.length} 回合`;
+    detail = `${esc(nameOf(winSide))}（${COLOR_NAMES[s.result.winner]}）剛好連成五顆<br>第 ${s.history.length ? s.history[s.history.length - 1].round : 1} 回合分出勝負`;
   }
   $('rDetail').innerHTML = detail;
   $('rematchBtn').hidden = me.spectator || me.side < 0;
@@ -493,16 +493,18 @@ async function verifyReveal(state, side, action) {
   return calc === h ? { t: 'reveal', bid: action.bid } : { t: 'reveal', bid: 1, bad: true };
 }
 
-function candidatesAt(board, r, c) {
-  const out = [];
-  [['dr', [1, 1]], ['ur', [-1, 1]]].forEach(([dir, d]) => {
-    [[r, c], [r - d[0], c - d[1]], [r + d[0], c + d[1]]].forEach(([cr, cc]) => {
-      const cells = G.triple(cr, cc, dir);
-      if (G.tripleOk(board, cells) && !out.some(o => o.cells.join() === cells.join())) out.push({ r: cr, c: cc, dir, cells });
-    });
-  });
-  return out;
+// 已點選的格子（依順序）是否還能湊成一組「連續斜線 3 空格」
+function picksFeasible(board, picks) {
+  for (let r = 1; r < 14; r++) for (let c = 1; c < 14; c++) {
+    for (const dir of ['dr', 'ur']) {
+      const t = G.triple(r, c, dir);
+      if (G.tripleOk(board, t) && picks.every(i => t.includes(i))) return true;
+    }
+  }
+  return false;
 }
+
+const CIRCLED = ['①', '②', '③'];
 
 function renderGomoku(s, myTurn) {
   const n = 15;
@@ -512,32 +514,41 @@ function renderGomoku(s, myTurn) {
   board.style.width = board.style.height = `${inner + 6}px`;
   const myColor = me.side >= 0 ? s.colorOf[me.side] : -1;
 
-  const stepKey = `${s.round}:${s.phase}`;
+  const stepKey = `${s.round}:${s.phase}:${s.idx}`;
   if (stepKey !== ui.stepKey) {
     ui.stepKey = stepKey;
-    ui.cands = []; ui.candIdx = 0; ui.candCell = null;
-    if (s.phase === 'bid') ui.bid = Math.min(Math.max(1, ui.bid), s.pts[myColor] || 1);
+    if (s.phase !== 'propose') ui.picks = [];
+    if (s.phase === 'bid' && myColor >= 0) ui.bid = Math.min(Math.max(1, ui.bid), G.maxBid(s, myColor));
   }
+  if (!myTurn || s.phase !== 'propose') ui.picks = [];
 
-  const parts = [];
+  // 交叉點座標（第 r 條橫線、第 c 條直線）
   const pos = i => ({ x: (i % n + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell });
+  const at = (i, sz) => { const { x, y } = pos(i); return `left:${x - sz / 2}px;top:${y - sz / 2}px;width:${sz}px;height:${sz}px`; };
+  const parts = [];
   for (let k = 0; k < n; k++) {
     parts.push(`<div class="gline" style="left:${cell / 2}px;top:${(k + 0.5) * cell - 0.5}px;width:${inner - cell}px;height:1px"></div>`);
     parts.push(`<div class="gline" style="top:${cell / 2}px;left:${(k + 0.5) * cell - 0.5}px;height:${inner - cell}px;width:1px"></div>`);
   }
   [[3, 3], [3, 11], [7, 7], [11, 3], [11, 11]].forEach(([r, c]) => parts.push(`<div class="gstar" style="left:${(c + 0.5) * cell}px;top:${(r + 0.5) * cell}px"></div>`));
-  const fresh = new Set(s.last ? s.last.cells : []);
+  const freshCells = s.cellRes && s.cellRes.length ? s.cellRes.map(x => x.cell) : (s.last ? s.last.cells : []);
+  const fresh = new Set(freshCells);
   const winLine = new Set(s.result && s.result.line ? s.result.line : []);
   const ssz = Math.round(cell * 0.88);
   s.board.forEach((v, i) => {
     if (v < 0) return;
-    const { x, y } = pos(i);
-    parts.push(`<div class="gstone ${v === 0 ? 'b' : 'w'}${fresh.has(i) ? ' fresh' : ''}${winLine.has(i) ? ' win' : ''}" style="left:${x}px;top:${y}px;width:${ssz}px;height:${ssz}px"></div>`);
+    parts.push(`<div class="gstone ${v === 0 ? 'b' : 'w'}${fresh.has(i) ? ' fresh' : ''}${winLine.has(i) ? ' win' : ''}" style="${at(i, ssz)}"></div>`);
   });
-  const msz = Math.round(cell * 0.9);
-  if (s.cells) s.cells.forEach(i => { const { x, y } = pos(i); parts.push(`<div class="gmark offer" style="left:${x}px;top:${y}px;width:${msz}px;height:${msz}px"></div>`); });
-  const cand = ui.cands[ui.candIdx];
-  if (myTurn && s.phase === 'propose' && cand) cand.cells.forEach(i => { const { x, y } = pos(i); parts.push(`<div class="gmark preview" style="left:${x}px;top:${y}px;width:${msz}px;height:${msz}px"></div>`); });
+  const msz = Math.round(cell * 0.92);
+  const fsz = Math.max(10, Math.round(cell * 0.5));
+  if (s.cells) s.cells.forEach((i, k) => {
+    if (k < s.idx) return;   // 已標完的格子已經有棋子
+    const cls = k === s.idx ? 'offer cur' : 'offer next';
+    parts.push(`<div class="gmark ${cls}" style="${at(i, msz)};font-size:${fsz}px">${k + 1}</div>`);
+  });
+  if (myTurn && s.phase === 'propose') ui.picks.forEach((i, k) => {
+    parts.push(`<div class="gmark preview" style="${at(i, msz)};font-size:${fsz}px">${k + 1}</div>`);
+  });
   parts.push('<div class="gtap" data-gtap="1"></div>');
   board.innerHTML = parts.join('');
   board.dataset.cell = cell;
@@ -554,62 +565,71 @@ function renderGomoku(s, myTurn) {
   else if (doc.paused) text = '對方離線中，連線恢復後繼續';
   else if (s.phase === 'propose') {
     text = myTurn
-      ? '點棋盤選連續斜線上的 3 個空格（再點同一格換方向）'
+      ? `依序點斜線上連續的 3 個交叉點（${ui.picks.length}/3），點的順序就是標的順序`
       : `第 ${s.round} 回合：等待 ${proposerName}（${COLOR_NAMES[s.proposer]}）出題…`;
     if (myTurn) {
-      ctl.push(`<button class="btn primary" data-ui="propose" ${cand ? '' : 'disabled'}>確定出題</button>`);
-      if (ui.cands.length > 1) ctl.push(`<button class="btn" data-ui="nextcand">換方向（${ui.candIdx + 1}/${ui.cands.length}）</button>`);
+      const ready = ui.picks.length === 3 && G.isDiagTriple(ui.picks) && G.tripleOk(s.board, ui.picks);
+      ctl.push(`<button class="btn primary" data-ui="propose" ${ready ? '' : 'disabled'}>確定出題</button>`);
+      if (ui.picks.length) ctl.push('<button class="btn ghost" data-ui="repick">重選</button>');
     }
   } else if (s.phase === 'bid') {
     const tieNote = `同價由${COLOR_NAMES[1 - s.proposer]}得`;
-    if (me.spectator || me.side < 0) text = '雙方暗標中…';
+    const cellNo = `第 ${s.idx + 1}/3 格`;
+    if (me.spectator || me.side < 0) text = `${cellNo}：雙方暗標中…`;
     else if (!committed) {
-      text = `暗標出價：高的人拿下這 3 格（${tieNote}）`;
-      const max = s.pts[myColor];
+      const max = G.maxBid(s, myColor);
+      const left = s.pts[myColor] - s.spent[myColor];
+      const reserve = 2 - s.idx;
+      text = `${cellNo}暗標：出價高的人拿下這一格（${tieNote}）`;
       ui.bid = Math.min(Math.max(1, ui.bid), max);
       ctl.push(`<div class="bidbox">
+        <div class="bid-cell">${CIRCLED[s.idx]} ${cellNo}・本回合還剩 <b>${left}</b> 點${reserve ? `（要替後面 ${reserve} 格各留 1）` : ''}</div>
         <div class="bid-row"><button class="btn" data-ui="bidminus">−</button><div class="bid-num" id="bidNum">${ui.bid}</div><button class="btn" data-ui="bidplus">＋</button></div>
-        <input class="bid-range" id="bidRange" type="range" min="1" max="${max}" value="${ui.bid}">
-        <div class="bid-quick"><button class="btn small" data-ui="bidset" data-v="1">1</button><button class="btn small" data-ui="bidset" data-v="${Math.max(1, Math.floor(max / 2))}">一半</button><button class="btn small" data-ui="bidset" data-v="${max}">全部 ${max}</button></div>
+        <input class="bid-range" id="bidRange" type="range" min="1" max="${max}" value="${ui.bid}" ${max <= 1 ? 'disabled' : ''}>
+        <div class="bid-quick"><button class="btn small" data-ui="bidset" data-v="1">1</button><button class="btn small" data-ui="bidset" data-v="${Math.max(1, Math.floor(max / 2))}">一半</button><button class="btn small" data-ui="bidset" data-v="${max}">最多 ${max}</button></div>
         <button class="btn primary bid-go" data-ui="bidgo">暗標送出</button>
-        <div class="note" style="margin-top:6px">送出後剩下 <b id="bidLeft">${Math.floor((max - ui.bid) / 2)}</b> 點留到下回合（再 +10）</div>
+        <div class="note" style="margin-top:6px">3 格標完後，剩下的點數除以 2 留到下回合（再 +10）</div>
       </div>`);
     } else {
       const pend = loadPending();
-      text = '已出價，等待對方…';
-      ctl.push(`<div class="bid-wait">你出價 <b>${pend && pend.round === s.round ? pend.bid : '?'}</b> 點</div>`);
+      text = `${cellNo}：已出價，等待對方…`;
+      const mine = pend && pend.round === s.round && pend.idx === s.idx ? pend.bid : '?';
+      ctl.push(`<div class="bid-wait">這一格你出價 <b>${mine}</b> 點</div>`);
     }
     if (doc.players[1]) {
       ctl.push(`<div style="width:100%;text-align:center">${[0, 1].map(col => `<span class="flag ${s.commits[col] ? 'done' : ''}">${COLOR_NAMES[col]} ${esc(nameOf(G.sideOfColor(s, col)))}：${s.commits[col] ? '已出價' : '思考中'}</span>`).join('')}</div>`);
     }
   } else if (s.phase === 'reveal') {
-    text = '公開出價中…';
+    text = `第 ${s.idx + 1}/3 格：公開出價中…`;
     autoReveal(s, myColor);
   }
   if (s.phase === 'over' && ui.viewBoard) ctl.push('<button class="btn primary" data-ui="showres">看結果</button>');
   hint.textContent = text;
   $('controls').innerHTML = ctl.join('');
   const range = $('bidRange');
-  if (range) range.addEventListener('input', () => { ui.bid = Number(range.value); $('bidNum').textContent = ui.bid; $('bidLeft').textContent = Math.floor((s.pts[myColor] - ui.bid) / 2); });
+  if (range) range.addEventListener('input', () => { ui.bid = Number(range.value); $('bidNum').textContent = ui.bid; });
 
-  // 上一回合
-  const L = s.last;
-  if (L) {
-    const winName = nameOf(G.sideOfColor(s, L.win));
-    const autoNote = col => (L.auto && L.auto[col] ? '（超時）' : '');
-    setHTML($('lastInfo'), `<span class="reveal">第 ${L.round} 回合　黑 <b>${L.bids[0]}</b>${autoNote(0)} ／ 白 <b>${L.bids[1]}</b>${autoNote(1)}<br>→ ${esc(winName)}（${COLOR_NAMES[L.win]}）拿下 3 格${L.tie ? '（同價，後手得）' : ''}</span>`);
+  // 本回合已標的格子（進行中）或上一回合
+  const cellLine = (x, k) => {
+    const auto = col => (x.auto && x.auto[col] ? '（超時）' : '');
+    return `${CIRCLED[k]} 黑 <b>${x.bids[0]}</b>${auto(0)} ／ 白 <b>${x.bids[1]}</b>${auto(1)} → ${COLOR_NAMES[x.win]}${x.tie ? '（同價）' : ''}`;
+  };
+  if (s.cellRes && s.cellRes.length) {
+    setHTML($('lastInfo'), `<span class="reveal">第 ${s.round} 回合<br>${s.cellRes.map(cellLine).join('<br>')}</span>`);
+  } else if (s.last) {
+    setHTML($('lastInfo'), `<span class="reveal">第 ${s.last.round} 回合結果<br>${s.last.res.map(cellLine).join('<br>')}</span>`);
   } else setHTML($('lastInfo'), '');
   const hb = $('historyBox');
   hb.hidden = !s.history.length;
   $('historyList').innerHTML = s.history.map(h =>
-    `<li>${COLOR_NAMES[h.proposer]}出題｜黑 ${h.bids[0]}（持有 ${h.hold[0]}）vs 白 ${h.bids[1]}（持有 ${h.hold[1]}）→ ${COLOR_NAMES[h.win]}得${h.tie ? '（同價）' : ''}</li>`).join('');
+    `<li>${COLOR_NAMES[h.proposer]}出題（持有 黑 ${h.hold[0]}／白 ${h.hold[1]}）｜${h.res.map((x, k) => `${CIRCLED[k]} ${x.bids[0]}:${x.bids[1]}→${COLOR_NAMES[x.win]}`).join('　')}</li>`).join('');
 }
 
 function autoReveal(s, myColor) {
   if (myColor < 0 || !s.commits[myColor] || s.commits[myColor] === 'auto' || s.bids[myColor] != null) return;
   if (Date.now() - ui.revealAt < 1500) return;
   const pend = loadPending();
-  if (!pend || pend.round !== s.round) return;
+  if (!pend || pend.round !== s.round || pend.idx !== s.idx) return;
   ui.revealAt = Date.now();
   conn.act({ t: 'reveal', bid: pend.bid, salt: pend.salt });
   // 萬一訊息遺失，1.6 秒後再檢查一次
@@ -619,10 +639,11 @@ function autoReveal(s, myColor) {
 async function sendBid() {
   const s = doc.state;
   const myColor = s.colorOf[me.side];
-  const bid = Math.min(Math.max(1, Math.floor(ui.bid)), s.pts[myColor]);
+  const bid = Math.min(Math.max(1, Math.floor(ui.bid)), G.maxBid(s, myColor));
   const salt = Net.randomSalt();
   const h = await Net.sha256(`${bid}:${salt}`);
-  sessionStorage.setItem(pendKey(), JSON.stringify({ round: s.round, bid, salt }));
+  sessionStorage.setItem(pendKey(), JSON.stringify({ round: s.round, idx: s.idx, bid, salt }));
+  ui.revealAt = 0;
   conn.act({ t: 'commit', h });
 }
 
@@ -635,14 +656,14 @@ function onGomokuTap(e) {
   const rect = e.target.getBoundingClientRect();
   const c = Math.floor((e.clientX - rect.left) / cell), r = Math.floor((e.clientY - rect.top) / cell);
   if (r < 0 || r >= 15 || c < 0 || c >= 15) return;
-  const key = `${r},${c}`;
-  if (ui.candCell === key && ui.cands.length) {
-    ui.candIdx = (ui.candIdx + 1) % ui.cands.length;
-  } else {
-    ui.cands = candidatesAt(s.board, r, c);
-    ui.candIdx = 0; ui.candCell = key;
-    if (!ui.cands.length) toast('這裡排不出斜線 3 個空格');
-  }
+  const i = r * 15 + c;
+  const at = ui.picks.indexOf(i);
+  if (at >= 0) { ui.picks.splice(at, 1); render(); return; }   // 再點一次取消
+  if (s.board[i] !== -1) { toast('這個交叉點已經有棋子了'); return; }
+  if (ui.picks.length >= 3) { toast('已經選好 3 格，要改請按「重選」或點掉其中一格'); return; }
+  const next = ui.picks.concat(i);
+  if (!picksFeasible(s.board, next)) { toast('3 格要在同一條斜線上連續排列'); return; }
+  ui.picks = next;
   render();
 }
 
@@ -661,14 +682,10 @@ function onControl(e) {
     case 'pick': { const i = ui.sel; ui.sel = -1; if (i >= 0) conn.act({ t: 'pick', i }); break; }
     case 'desel': ui.sel = -1; render(); break;
     case 'showres': ui.viewBoard = false; render(); break;
-    case 'propose': {
-      const cand = ui.cands[ui.candIdx];
-      if (cand) conn.act({ t: 'propose', r: cand.r, c: cand.c, dir: cand.dir });
-      break;
-    }
-    case 'nextcand': ui.candIdx = (ui.candIdx + 1) % ui.cands.length; render(); break;
+    case 'propose': if (ui.picks.length === 3) conn.act({ t: 'propose', cells: ui.picks.slice() }); break;
+    case 'repick': ui.picks = []; render(); break;
     case 'bidminus': ui.bid = Math.max(1, ui.bid - 1); render(); break;
-    case 'bidplus': ui.bid = Math.min(s.pts[s.colorOf[me.side]], ui.bid + 1); render(); break;
+    case 'bidplus': ui.bid = Math.min(G.maxBid(s, s.colorOf[me.side]), ui.bid + 1); render(); break;
     case 'bidset': ui.bid = Number(b.dataset.v); render(); break;
     case 'bidgo': b.disabled = true; sendBid().catch(err => { toast('出價失敗：' + err.message); b.disabled = false; }); break;
   }
