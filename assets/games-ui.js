@@ -2,6 +2,9 @@
 (function () {
 'use strict';
 
+const UI_VERSION = '2026-12-20.4';
+// 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
+if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
 const Net = window.HLGameNet;
 const W = R.wall, G = R.gomoku;
@@ -156,7 +159,8 @@ function enterRoom(g, room, role, initOpts) {
     verify: g === 'gomoku' ? verifyReveal : null,
     onDoc: (d, m) => { doc = d; me = m; render(); },
     onStatus: setStatus,
-    onError: msg => toast(msg)
+    onError: msg => toast(msg),
+    onVersionMismatch: showUpdateButton
   });
 }
 
@@ -172,10 +176,21 @@ function leaveRoom() {
   showPage('page-lobby');
 }
 
+function showUpdateButton() {
+  if ($('updateBtn')) return;
+  const b = document.createElement('button');
+  b.id = 'updateBtn'; b.type = 'button'; b.className = 'btn small primary'; b.textContent = '更新';
+  b.style.marginLeft = '8px';
+  b.onclick = () => window.HLGameForceUpdate && window.HLGameForceUpdate();
+  $('netStatus').appendChild(b);
+}
+
 function setStatus(text, level) {
   const el = $('netStatus');
   el.hidden = !text || level === 'ok' || level === 'info';
+  const keepBtn = $('updateBtn');
   el.textContent = text || '';
+  if (keepBtn && level === 'error') el.appendChild(keepBtn);
   el.className = 'net-status' + (level === 'error' ? ' error' : '');
   $('connDot').className = 'conn ' + (level === 'ok' ? 'ok' : level || '');
   if (level === 'info' && text && !doc) $('hint').textContent = text;

@@ -222,6 +222,36 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+/* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
+window.GAME_BUILD = '2026-12-20.4';
+window.HLGameForceUpdate = async function () {
+  try {
+    const keys = await caches.keys();
+    for (const k of keys) {
+      const c = await caches.open(k);
+      for (const req of await c.keys()) {
+        if (/\/(games\.html|assets\/(game-|games))/.test(req.url)) await c.delete(req);
+      }
+    }
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) await reg.update().catch(() => {});
+  } catch (e) {}
+  location.reload();
+};
+window.HLGameBuildGuard = function (uiVersion) {
+  const got = [window.HLGameRules && window.HLGameRules.VERSION, window.HLGameNet && window.HLGameNet.VERSION, uiVersion];
+  if (got.every(v => v === window.GAME_BUILD)) return true;
+  const tried = sessionStorage.getItem('hl-game-build-retry');
+  if (tried !== window.GAME_BUILD) {
+    sessionStorage.setItem('hl-game-build-retry', window.GAME_BUILD);
+    window.HLGameForceUpdate();
+  } else {
+    document.getElementById('hint').textContent = '遊戲檔案版本不一致，請關掉頁面重開';
+  }
+  return false;
+};
+</script>
 <script src="assets/game-rules.js"></script>
 <script src="assets/game-net.js"></script>
 <script src="assets/games-ui.js"></script>

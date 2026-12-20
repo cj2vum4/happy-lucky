@@ -111,6 +111,8 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 - 房主 state 存 localStorage（`hl-game-doc:{game}:{房號}`），重新整理可回房間；對手離線時計時暫停
 - 押注五子的暗標是 commit-reveal：先送 `sha256(出價:salt)`，雙方都送出後才公開，由房主驗證雜湊
 - 名稱、畫面皆為自製，不使用節目名稱／logo／美術
+- **版本號必須同步**：改任何遊戲檔案時，`game-rules.js` 的 `VERSION`、`game-net.js` 的 `VERSION`、`games-ui.js` 的 `UI_VERSION`、`games.html` 的 `window.GAME_BUILD` 四個要改成同一個新值（再加 sw.js 版本號）。頁面發現腳本版本不一致會自動清快取重載；連線時雙方版本不同會顯示「更新」按鈕
+- sw.js 對 script／style 用網路優先（2026-12 起），避免兩支手機跑不同版本的程式
 
 ## Service worker 注意
 - `sw.js` 只在 HTML 沒有 `<script ... mobile-enhancements.js>` 標籤時才注入底部 tab／更新提示；註解裡提到檔名不影響（2026-11 修正前，index.html 的一段註解會讓注入被跳過）

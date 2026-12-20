@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026-12-20.3';
+const VERSION = '2026-12-20.4';
 const CORE_CACHE = `happy-lucky-core-${VERSION}`;
 const RUNTIME_CACHE = `happy-lucky-runtime-${VERSION}`;
 const IMAGE_CACHE = `happy-lucky-images-${VERSION}`;
@@ -159,7 +159,12 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  if (['style', 'script', 'font'].includes(request.destination)) {
+  // 腳本與樣式網路優先（避免兩支手機跑不同版本的程式），斷網才用快取；字型維持先用快取
+  if (['style', 'script'].includes(request.destination)) {
+    event.respondWith(networkFirst(request, { timeout: 3500 }));
+    return;
+  }
+  if (request.destination === 'font') {
     event.respondWith(staleWhileRevalidate(request));
   }
 });

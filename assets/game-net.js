@@ -12,6 +12,8 @@
 
 const SB_URL = 'https://cmwtceczabbszhdgvwcj.supabase.co';
 const SB_KEY = 'sb_publishable_hDrADaLoZfAGDJH1i_JeHw_OSv_oqAu';
+const VERSION = '2026-12-20.4';
+const RULES_VERSION = () => (window.HLGameRules && window.HLGameRules.VERSION) || '?';
 const SESSION_KEY = 'hl-game-session';
 const CLIENT_KEY = 'hl-game-client';
 const DOC_KEY = (g, r) => `hl-game-doc:${g}:${r}`;
@@ -98,6 +100,7 @@ function connect(opts) {
   }
   function hostBroadcast() {
     doc.seq++;
+    doc.v = RULES_VERSION();
     hostPersist();
     localDeadline = doc.state.deadline || 0;
     send('sync', { doc, remain: doc.state.deadline ? doc.state.deadline - Date.now() : 0 });
@@ -185,8 +188,13 @@ function connect(opts) {
     if (to === me.id) { opts.onError && opts.onError(msg); return; }
     send('err', { to, msg });
   }
-  function hostOnHello(from, name) {
+  function hostOnHello(from, name, v) {
     if (from === me.id) return;
+    if (v !== RULES_VERSION()) {
+      status('對方手機的遊戲版本和你不同，請兩邊都按「更新」重新載入', 'error');
+      versionBad = true;
+      opts.onVersionMismatch && opts.onVersionMismatch();
+    }
     const g = doc.players[1];
     if (!g) {
       doc.players[1] = { id: from, name };
@@ -201,6 +209,11 @@ function connect(opts) {
 
   /* ---------- 加入者 ---------- */
   function guestOnSync(d, remain) {
+    if (d.v && d.v !== RULES_VERSION()) {
+      status('房主手機的遊戲版本和你不同，請兩邊都按「更新」重新載入', 'error');
+      versionBad = true;
+      opts.onVersionMismatch && opts.onVersionMismatch();
+    }
     if (doc && d.uid === doc.uid && d.seq < doc.seq) return;   // 舊訊息
     doc = d;
     localDeadline = d.state.deadline ? Date.now() + remain - 150 : 0;
@@ -212,8 +225,9 @@ function connect(opts) {
   }
 
   /* ---------- 頻道 ---------- */
+  let versionBad = false;
   function refreshStatus() {
-    if (!doc) return;
+    if (!doc || versionBad) return;
     const hostId = doc.players[0] && doc.players[0].id;
     const guest = doc.players[1];
     if (!me.isHost && hostId && !peers[hostId]) status('房主離線中，等待重新連線…', 'warn');
@@ -244,7 +258,7 @@ function connect(opts) {
     channel.on('broadcast', { event: 'm' }, ({ payload: m }) => {
       if (!m || m.from === me.id || closed) return;
       if (me.isHost) {
-        if (m.kind === 'hello') hostOnHello(m.from, m.name);
+        if (m.kind === 'hello') hostOnHello(m.from, m.name, m.v);
         else if (m.kind === 'act') processing = processing.then(() => hostHandleAct(m.from, m.action, m.actId));
         else if (m.kind === 'sync' && m.doc && m.doc.players[0] && m.doc.players[0].id !== me.id) {
           status(`房號 ${room} 已經有別人開了，請回大廳重開`, 'error');
@@ -266,7 +280,7 @@ function connect(opts) {
           heartbeat = setInterval(() => { if (doc) send('sync', { doc, remain: doc.state.deadline ? doc.state.deadline - Date.now() : 0 }); }, 4000);
         } else {
           status('尋找房間中…');
-          const hello = () => send('hello', { name: me.name });
+          const hello = () => send('hello', { name: me.name, v: RULES_VERSION() });
           hello();
           clearInterval(helloTimer);
           helloTimer = setInterval(() => {
@@ -304,12 +318,12 @@ function connect(opts) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || closed || !channel) return;
     if (me.isHost && doc) hostBroadcast();
-    else send('hello', { name: me.name });
+    else send('hello', { name: me.name, v: RULES_VERSION() });
   });
 
   start();
   return { act, leave, me, getDoc: () => doc, room, game };
 }
 
-window.HLGameNet = { connect, newRoomCode, sha256, randomSalt, loadSession, clearSession, clientId };
+window.HLGameNet = { VERSION, connect, newRoomCode, sha256, randomSalt, loadSession, clearSession, clientId };
 })();
