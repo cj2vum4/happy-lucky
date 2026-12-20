@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#FBF7EC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="happy lucky">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="assets/icon-192.png">
+<title>遊戲室</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/games.css">
+</head>
+<body>
+<div class="app">
+  <header class="app-header">
+    <a class="back" href="index.html" aria-label="返回首頁">‹</a>
+    <div class="ht">
+      <div class="title" id="hdrTitle">遊戲室</div>
+      <div class="sub" id="hdrSub">Happy &amp; Lucky 線上對戰</div>
+    </div>
+    <button class="hdr-btn" id="rulesBtn" type="button">規則</button>
+  </header>
+
+  <main class="pages">
+    <!-- 大廳 -->
+    <section class="page active" id="page-lobby">
+      <div class="hero">
+        <div class="hero-title">遊戲室</div>
+        <div class="hero-sub">兩支手機連線對戰 · 一人開房、一人輸入房號</div>
+      </div>
+
+      <div class="who">
+        <span class="who-label">我是</span>
+        <div class="seg" id="whoSeg">
+          <button type="button" data-name="H">H</button>
+          <button type="button" data-name="L">L</button>
+        </div>
+      </div>
+
+      <div class="resume" id="resumeCard" hidden>
+        <div class="resume-text" id="resumeText"></div>
+        <div class="resume-btns">
+          <button type="button" class="btn primary" id="resumeBtn">回到房間</button>
+          <button type="button" class="btn ghost" id="resumeDrop">不要了</button>
+        </div>
+      </div>
+
+      <div class="game-card" data-game="wall">
+        <div class="gc-head">
+          <div class="gc-icon gc-wall" aria-hidden="true"><i></i><b></b></div>
+          <div class="gc-body">
+            <h3>圍牆地盤</h3>
+            <p>7×7 · 每人一方一圓 · 走兩格蓋一道牆，圈出比對方大的地盤</p>
+          </div>
+        </div>
+        <div class="gc-actions">
+          <button type="button" class="btn primary" data-create="wall">開房間</button>
+          <div class="join">
+            <input inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="房號" data-join-input="wall">
+            <button type="button" class="btn" data-join="wall">加入</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="game-card" data-game="gomoku">
+        <div class="gc-head">
+          <div class="gc-icon gc-gomoku" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="gc-body">
+            <h3>押注五子</h3>
+            <p>15×15 · 輪流出斜線三格、雙方暗標搶下，剛好連成五顆獲勝</p>
+          </div>
+        </div>
+        <div class="gc-actions">
+          <button type="button" class="btn primary" data-create="gomoku">開房間</button>
+          <div class="join">
+            <input inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="房號" data-join-input="gomoku">
+            <button type="button" class="btn" data-join="gomoku">加入</button>
+          </div>
+        </div>
+      </div>
+      <p class="foot-note">對戰資料只在連線中傳遞，不會寫進記帳或評分資料。</p>
+    </section>
+
+    <!-- 對戰 -->
+    <section class="page" id="page-play">
+      <div class="room-bar">
+        <span class="room-code" id="roomCode"></span>
+        <span class="conn" id="connDot" title="連線狀態"></span>
+        <button type="button" class="btn small" id="inviteBtn">邀請</button>
+        <button type="button" class="btn small ghost" id="leaveBtn">離開</button>
+      </div>
+      <div class="net-status" id="netStatus" hidden></div>
+
+      <div class="players" id="players"></div>
+      <div class="timer" id="timer"><div class="timer-fill" id="timerFill"></div><span class="timer-text" id="timerText"></span></div>
+      <div class="hint" id="hint"></div>
+
+      <div class="board-wrap"><div class="board" id="board"></div></div>
+      <div class="controls" id="controls"></div>
+      <div class="last-info" id="lastInfo"></div>
+      <details class="history" id="historyBox" hidden>
+        <summary>出價紀錄</summary>
+        <ol id="historyList"></ol>
+      </details>
+
+      <div class="waiting" id="waiting" hidden>
+        <div class="w-title">等待對方加入</div>
+        <div class="w-code" id="waitCode"></div>
+        <div class="w-sub">請對方打開遊戲室，在同一個遊戲輸入這個房號</div>
+        <button type="button" class="btn primary" id="waitInvite">傳送邀請連結</button>
+      </div>
+
+      <div class="result" id="result" hidden>
+        <div class="result-card">
+          <div class="r-title" id="rTitle"></div>
+          <div class="r-detail" id="rDetail"></div>
+          <div class="r-btns">
+            <button type="button" class="btn primary" id="rematchBtn">再來一局</button>
+            <button type="button" class="btn ghost" id="viewBoardBtn">看棋盤</button>
+            <button type="button" class="btn ghost" id="backLobbyBtn">回大廳</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 開房設定 -->
+<div class="sheet-mask" id="createSheet" hidden>
+  <div class="sheet">
+    <div class="sheet-title" id="createTitle">開房間</div>
+    <div class="sheet-label" id="createLabel">先手</div>
+    <div class="seg wide" id="firstSeg">
+      <button type="button" data-first="rand" class="on">抽籤</button>
+      <button type="button" data-first="me">我</button>
+      <button type="button" data-first="them">對方</button>
+    </div>
+    <div class="sheet-btns">
+      <button type="button" class="btn ghost" data-close>取消</button>
+      <button type="button" class="btn primary" id="createGo">建立房間</button>
+    </div>
+  </div>
+</div>
+
+<!-- 規則 -->
+<div class="sheet-mask" id="rulesSheet" hidden>
+  <div class="sheet rules">
+    <div class="seg wide" id="rulesSeg">
+      <button type="button" data-rules="wall" class="on">圍牆地盤</button>
+      <button type="button" data-rules="gomoku">押注五子</button>
+    </div>
+    <div class="rules-body" data-rules-body="wall">
+      <h4>人數與棋子</h4>
+      <ul>
+        <li>2 人對戰，7×7 棋盤。</li>
+        <li>每人 2 顆棋子：方形 1 顆、圓形 1 顆。</li>
+      </ul>
+      <h4>開局擺放</h4>
+      <ul>
+        <li>順序：先手放方形 → 後手放方形 → 先手放圓形 → 後手放圓形。</li>
+        <li>可以放在任意空格。</li>
+      </ul>
+      <h4>每回合（30 秒）</h4>
+      <ol>
+        <li><b>移動</b>：選自己一顆棋子，一定要走剛好 2 格。
+          <ul>
+            <li>方形：上下左右，同一方向連走 2 格。</li>
+            <li>圓形：斜向，同一方向連走 2 格。</li>
+            <li>經過的格子和落點都要是空格，不能穿牆。</li>
+            <li>圓形斜走經過格子的角時，角旁四道邊只要有任一道牆就過不去。</li>
+          </ul>
+        </li>
+        <li><b>拆牆（選用）</b>：移動後、蓋牆前，可以拆掉剛移動那顆棋子四邊上的一道牆。</li>
+        <li><b>蓋牆</b>：在剛移動那顆棋子的四邊選一邊蓋牆。外框不能蓋；四邊都沒地方就免蓋。</li>
+      </ol>
+      <ul>
+        <li>兩顆棋子都走不了 2 格時，跳過移動，選一顆棋子在它旁邊蓋牆。</li>
+        <li>超過 30 秒：整個回合跳過，本回合已做的動作會還原。</li>
+      </ul>
+      <h4>結束與計分</h4>
+      <ul>
+        <li>沒有任何區域同時有雙方棋子時，遊戲結束。</li>
+        <li>自己棋子所在區域的格數加總（同一區域只算一次），多的人贏，相同就平手。</li>
+      </ul>
+      <p class="assume">※ 以下是補充設定：拆牆每人每場各 1 次；30 秒包含移動、拆牆、蓋牆整個回合；擺放階段超時會隨機放；先手在開房時用抽籤或指定決定。</p>
+    </div>
+    <div class="rules-body" data-rules-body="gomoku" hidden>
+      <h4>棋盤與勝負</h4>
+      <ul>
+        <li>15×15，黑白兩方。</li>
+        <li>剛好連成 5 顆就贏，6 顆以上不算。</li>
+        <li>棋盤上找不到可以出題的 3 格時，算平手。</li>
+      </ul>
+      <h4>每回合</h4>
+      <ol>
+        <li><b>出題（30 秒）</b>：出題者選連續斜線（↘ 或 ↗）上的 3 個空格。第一回合由黑出題，之後黑白輪流。</li>
+        <li><b>暗標（30 秒）</b>：雙方同時秘密出價，範圍是 1 到手上的全部點數。
+          <ul>
+            <li>出價高的人在這 3 格放上自己的棋子。</li>
+            <li>出價相同時，由這回合沒出題的一方（後手）得到。</li>
+          </ul>
+        </li>
+        <li><b>點數結算</b>：雙方出價都扣掉，剩下的點數除以 2（無條件捨去）留到下回合，下回合再各加 10 點。第一回合每人 10 點。
+          <div class="eg">例：手上 10 點，出價 6，剩 4，留 2；下回合變成 2 + 10 = 12 點。</div>
+        </li>
+      </ol>
+      <ul>
+        <li>出題超時會隨機出題；出價超時自動出 1。</li>
+      </ul>
+      <p class="assume">※ 出價先送出加密後的數字，雙方都出價後才公開，誰都不能偷看。黑方在開房時用抽籤或指定決定；再來一局時交換。</p>
+    </div>
+    <div class="sheet-btns"><button type="button" class="btn primary" data-close>知道了</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="assets/game-rules.js"></script>
+<script src="assets/game-net.js"></script>
+<script src="assets/games-ui.js"></script>
+</body>
+</html>

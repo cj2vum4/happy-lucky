@@ -101,5 +101,14 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 - `rank__` 開頭的資料不會進任何評分或查詢統計；新增任何 `trip_reviews` 查詢時，務必用明確前綴（`food__` 等）或精準 key，不要用會掃到 `rank__` / `wish__` 的條件
 - 刻意不收：照片、價格、日期、H/L 欄位
 
+## 遊戲室（games.html）
+- 首頁「每日記帳」卡片下方的「遊戲室」卡片進入；兩支手機線上對戰：圍牆地盤（7×7 牆壁圍棋 Ⅱ）、押注五子（15×15 暗標斜三五子棋）
+- 規則以使用者口述的節目規則為準，完整規格寫在 games.html 的規則彈窗；改規則時兩邊（引擎＋規則彈窗）要一起改
+- 檔案：`assets/game-rules.js`（純規則引擎，可在 node 測試，不碰 DOM／網路）、`assets/game-net.js`（連線）、`assets/games-ui.js`（畫面）、`assets/games.css`
+- 連線走 Supabase Realtime **Broadcast + Presence**（頻道 `hlgame:{game}:{房號}`），**不寫任何資料表**；房主那支手機持有權威 state、驗證動作與計時，加入者只送動作；第三支裝置是觀戰
+- 房主 state 存 localStorage（`hl-game-doc:{game}:{房號}`），重新整理可回房間；對手離線時計時暫停
+- 押注五子的暗標是 commit-reveal：先送 `sha256(出價:salt)`，雙方都送出後才公開，由房主驗證雜湊
+- 名稱、畫面皆為自製，不使用節目名稱／logo／美術
+
 ## Service worker 注意
 - `sw.js` 只在 HTML 沒有 `<script ... mobile-enhancements.js>` 標籤時才注入底部 tab／更新提示；註解裡提到檔名不影響（2026-11 修正前，index.html 的一段註解會讓注入被跳過）

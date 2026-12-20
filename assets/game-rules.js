@@ -1,0 +1,436 @@
+/* ============================================================
+   遊戲室規則引擎（純邏輯，不碰 DOM／網路，可在 node 測試）
+   - wall：圍牆地盤（7×7 牆壁圍棋 Ⅱ 規則）
+   - gomoku：押注五子（15×15 暗標斜三五子棋）
+   每個引擎：
+     init(opts)                 → 初始 state
+     apply(state, side, action, now) → 新 state（不合法時 throw Error）
+     timeout(state, now)        → 時間到時的新 state
+   side：0 = 房主、1 = 加入者；state 一律是可 JSON 序列化的純物件
+   ============================================================ */
+(function (root) {
+'use strict';
+
+const TURN_MS = 30000;
+const clone = o => JSON.parse(JSON.stringify(o));
+const rand = n => Math.floor(Math.random() * n);
+
+/* ============================================================
+   圍牆地盤
+   棋盤 7×7；牆存成 key：
+     'h{r}_{c}' = (r,c) 與 (r+1,c) 之間的橫牆（r 0..5）
+     'v{r}_{c}' = (r,c) 與 (r,c+1) 之間的直牆（c 0..5）
+   ============================================================ */
+const Wall = (() => {
+  const N = 7;
+  const ORTHO = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const DIAG = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const inB = (r, c) => r >= 0 && r < N && c >= 0 && c < N;
+
+  // 相鄰兩格之間那道邊的 key（不相鄰回傳 null）
+  function edgeKey(r1, c1, r2, c2) {
+    if (r1 === r2 && Math.abs(c1 - c2) === 1) return `v${r1}_${Math.min(c1, c2)}`;
+    if (c1 === c2 && Math.abs(r1 - r2) === 1) return `h${Math.min(r1, r2)}_${c1}`;
+    return null;
+  }
+  // 某格某方向（上下左右）那道邊；外框回傳 null
+  function sideKey(r, c, dir) {
+    const [dr, dc] = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] }[dir];
+    return inB(r + dr, c + dc) ? edgeKey(r, c, r + dr, c + dc) : null;
+  }
+  const SIDES = ['up', 'down', 'left', 'right'];
+
+  // 斜走一步經過格角：角旁四道邊任一有牆就擋住
+  function cornerBlocked(walls, r, c, dr, dc) {
+    const rr = Math.min(r, r + dr), cc = Math.min(c, c + dc);
+    return !!(walls[`h${rr}_${cc}`] || walls[`h${rr}_${cc + 1}`] ||
+              walls[`v${rr}_${cc}`] || walls[`v${rr + 1}_${cc}`]);
+  }
+
+  function occupied(s, r, c) {
+    return s.pieces.some(p => p && p.r === r && p.c === c);
+  }
+
+  // 某顆棋子所有合法落點（剛好走 2 格、同方向、中間空、不穿牆）
+  function movesFor(s, idx) {
+    const p = s.pieces[idx];
+    if (!p) return [];
+    const out = [];
+    const dirs = p.kind === 'sq' ? ORTHO : DIAG;
+    for (const [dr, dc] of dirs) {
+      let r = p.r, c = p.c, ok = true;
+      for (let k = 0; k < 2 && ok; k++) {
+        const nr = r + dr, nc = c + dc;
+        if (!inB(nr, nc) || occupied(s, nr, nc)) { ok = false; break; }
+        if (p.kind === 'sq') { if (s.walls[edgeKey(r, c, nr, nc)]) ok = false; }
+        else if (cornerBlocked(s.walls, r, c, dr, dc)) ok = false;
+        r = nr; c = nc;
+      }
+      if (ok) out.push({ r, c });
+    }
+    return out;
+  }
+
+  function anyMove(s, side) {
+    return s.pieces.some((p, i) => p && p.owner === side && movesFor(s, i).length > 0);
+  }
+
+  // 連通區域：回傳 { id: 每格所屬區域編號, size: [...] }
+  function regions(walls) {
+    const id = new Array(N * N).fill(-1), size = [];
+    for (let start = 0; start < N * N; start++) {
+      if (id[start] !== -1) continue;
+      const rid = size.length; let count = 0;
+      const stack = [start]; id[start] = rid;
+      while (stack.length) {
+        const cur = stack.pop(); count++;
+        const r = Math.floor(cur / N), c = cur % N;
+        for (const [dr, dc] of ORTHO) {
+          const nr = r + dr, nc = c + dc;
+          if (!inB(nr, nc)) continue;
+          const ni = nr * N + nc;
+          if (id[ni] !== -1 || walls[edgeKey(r, c, nr, nc)]) continue;
+          id[ni] = rid; stack.push(ni);
+        }
+      }
+      size.push(count);
+    }
+    return { id, size };
+  }
+
+  // 計分：自己棋子所在區域格數加總（同區域只算一次）；separated = 沒有任何區域同時有雙方棋子
+  function score(s) {
+    const { id, size } = regions(s.walls);
+    const owners = {};
+    s.pieces.forEach(p => {
+      if (!p) return;
+      const rid = id[p.r * N + p.c];
+      (owners[rid] = owners[rid] || new Set()).add(p.owner);
+    });
+    const pts = [0, 0];
+    let separated = true;
+    Object.entries(owners).forEach(([rid, set]) => {
+      if (set.size > 1) separated = false;
+      set.forEach(o => { pts[o] += size[rid]; });
+    });
+    return { pts, separated, regionId: id, regionSize: size };
+  }
+
+  // 開局擺放順序：先手方 → 後手方 → 先手圓 → 後手圓
+  function placeSlot(s) {
+    const order = [[s.first, 'sq'], [1 - s.first, 'sq'], [s.first, 'ci'], [1 - s.first, 'ci']];
+    return order[s.placed] || null;
+  }
+
+  function init(opts = {}) {
+    const first = opts.first === 1 ? 1 : 0;
+    return {
+      game: 'wall', size: N, phase: 'place', first, turn: first, placed: 0,
+      pieces: [], walls: {}, breaks: [1, 1],
+      step: null, moved: -1, noMove: false, snap: null,
+      turnNo: 0, log: [], last: null, result: null,
+      deadline: 0
+    };
+  }
+
+  function startTurn(s, side, now) {
+    s.turn = side;
+    s.turnNo++;
+    s.moved = -1;
+    s.noMove = !anyMove(s, side);
+    s.step = s.noMove ? 'pick' : 'move';
+    s.snap = { pieces: clone(s.pieces), walls: clone(s.walls), breaks: s.breaks.slice() };
+    s.cur = { move: null, brk: null, wall: null };
+    s.deadline = now + TURN_MS;
+  }
+
+  function endTurn(s, now, skipped) {
+    s.last = Object.assign({ side: s.turn, skipped: !!skipped }, s.cur || {});
+    const sc = score(s);
+    s.score = sc.pts;
+    if (sc.separated) {
+      s.phase = 'over'; s.step = null; s.deadline = 0;
+      s.result = { pts: sc.pts, winner: sc.pts[0] === sc.pts[1] ? -1 : (sc.pts[0] > sc.pts[1] ? 0 : 1) };
+      return;
+    }
+    startTurn(s, 1 - s.turn, now);
+  }
+
+  // 已移動（或無步可走時選定）的棋子，現在可以蓋牆的邊
+  function buildable(s) {
+    const p = s.pieces[s.moved];
+    if (!p) return [];
+    return SIDES.map(d => sideKey(p.r, p.c, d)).filter(k => k && !s.walls[k]);
+  }
+  function breakable(s) {
+    const p = s.pieces[s.moved];
+    if (!p || s.breaks[s.turn] < 1) return [];
+    return SIDES.map(d => sideKey(p.r, p.c, d)).filter(k => k && s.walls[k]);
+  }
+
+  // 進入蓋牆步驟；四邊都沒地方蓋就直接結束回合
+  function toWallStep(s, now) {
+    if (buildable(s).length === 0 && breakable(s).length === 0) { endTurn(s, now); return; }
+    s.step = 'wall';
+  }
+
+  function apply(state, side, a, now = Date.now()) {
+    const s = clone(state);
+    if (s.phase === 'over') throw new Error('遊戲已結束');
+    if (side !== (s.phase === 'place' ? placeSlot(s)[0] : s.turn)) throw new Error('還沒輪到你');
+
+    if (s.phase === 'place') {
+      if (a.t !== 'place') throw new Error('現在是擺放階段');
+      if (!inB(a.r, a.c) || occupied(s, a.r, a.c)) throw new Error('這格不能放');
+      const [owner, kind] = placeSlot(s);
+      s.pieces.push({ owner, kind, r: a.r, c: a.c });
+      s.placed++;
+      s.last = { place: { r: a.r, c: a.c }, side };
+      if (s.placed >= 4) { s.phase = 'move'; s.turnNo = 0; startTurn(s, s.first, now); }
+      else { s.turn = placeSlot(s)[0]; s.deadline = now + TURN_MS; }
+      return s;
+    }
+
+    if (a.t === 'move') {
+      if (s.step !== 'move') throw new Error('這回合已經移動過了');
+      const p = s.pieces[a.i];
+      if (!p || p.owner !== side) throw new Error('不是你的棋子');
+      if (!movesFor(s, a.i).some(m => m.r === a.r && m.c === a.c)) throw new Error('不能走到那裡');
+      s.cur.move = { i: a.i, from: { r: p.r, c: p.c }, to: { r: a.r, c: a.c } };
+      p.r = a.r; p.c = a.c;
+      s.moved = a.i;
+      toWallStep(s, now);
+      return s;
+    }
+    if (a.t === 'pick') {
+      // 兩顆都走不了：跳過移動，選一顆在旁邊蓋牆
+      if (s.step !== 'pick') throw new Error('現在不能這樣做');
+      const p = s.pieces[a.i];
+      if (!p || p.owner !== side) throw new Error('不是你的棋子');
+      s.moved = a.i;
+      toWallStep(s, now);
+      return s;
+    }
+    if (a.t === 'break') {
+      if (s.step !== 'wall') throw new Error('現在不能拆牆');
+      if (!breakable(s).includes(a.k)) throw new Error('這道牆不能拆');
+      delete s.walls[a.k];
+      s.breaks[side]--;
+      s.log.push({ t: 'break', side, k: a.k });
+      s.cur.brk = a.k;
+      return s;
+    }
+    if (a.t === 'wall') {
+      if (s.step !== 'wall') throw new Error('現在不能蓋牆');
+      if (!buildable(s).includes(a.k)) throw new Error('這裡不能蓋牆');
+      s.walls[a.k] = side + 1;
+      s.cur.wall = a.k;
+      endTurn(s, now);
+      return s;
+    }
+    if (a.t === 'skipwall') {
+      // 四邊都沒地方蓋（只剩可拆的牆、玩家選擇不拆）時結束回合
+      if (s.step !== 'wall' || buildable(s).length) throw new Error('還有地方可以蓋牆');
+      endTurn(s, now);
+      return s;
+    }
+    throw new Error('未知動作');
+  }
+
+  // 時間到：擺放階段隨機放；移動階段整回合跳過（還原本回合已做的事）
+  function timeout(state, now = Date.now()) {
+    const s = clone(state);
+    if (s.phase === 'over') return s;
+    if (s.phase === 'place') {
+      const empty = [];
+      for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!occupied(s, r, c)) empty.push({ r, c });
+      const cell = empty[rand(empty.length)];
+      const next = apply(s, placeSlot(s)[0], { t: 'place', r: cell.r, c: cell.c }, now);
+      next.log.push({ t: 'timeout', phase: 'place', side: placeSlot(s)[0] });
+      return next;
+    }
+    if (s.snap) { s.pieces = s.snap.pieces; s.walls = s.snap.walls; s.breaks = s.snap.breaks; }
+    s.log.push({ t: 'timeout', phase: 'move', side: s.turn });
+    s.cur = { move: null, brk: null, wall: null };
+    endTurn(s, now, true);
+    return s;
+  }
+
+  return { N, init, apply, timeout, movesFor, anyMove, buildable, breakable, score, placeSlot, sideKey, edgeKey, cornerBlocked, regions, SIDES };
+})();
+
+/* ============================================================
+   押注五子
+   - 15×15，board[i] = -1 空 / 0 黑 / 1 白
+   - colorOf[side]：side 執的顏色；黑先出題，之後每回合輪流
+   - 出題：連續斜線 3 格（↘ 或 ↗），3 格皆空
+   - 暗標：雙方各出 1..持有點數；高者得 3 格；同價 → 非出題者（後手）得
+   - 點數：雙方出價都扣掉，剩下 floor(/2) 留下回合，下回合 +10；開局 10
+   - 剛好 5 連才贏；找不到可出題的 3 格 → 平手
+   - 暗標以 commit（sha256(bid:salt)）→ reveal 兩段進行，由網路層驗證雜湊
+   ============================================================ */
+const Gomoku = (() => {
+  const N = 15;
+  const START = 10, INCOME = 10, REVEAL_MS = 10000;
+  const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  const inB = (r, c) => r >= 0 && r < N && c >= 0 && c < N;
+
+  // 以 (r,c) 為中心的斜三：dir 'dr' = ↘、'ur' = ↗
+  function triple(r, c, dir) {
+    const d = dir === 'dr' ? [1, 1] : [-1, 1];
+    const cells = [[r - d[0], c - d[1]], [r, c], [r + d[0], c + d[1]]];
+    if (!cells.every(([a, b]) => inB(a, b))) return null;
+    return cells.map(([a, b]) => a * N + b);
+  }
+  function tripleOk(board, cells) {
+    return !!cells && cells.every(i => board[i] === -1);
+  }
+  function anyTriple(board) {
+    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
+      if (tripleOk(board, triple(r, c, 'dr')) || tripleOk(board, triple(r, c, 'ur'))) return true;
+    }
+    return false;
+  }
+
+  // 剛好 5 連：回傳連線格子，沒有回傳 null
+  function exactFive(board, color, from) {
+    for (const i of from) {
+      const r0 = Math.floor(i / N), c0 = i % N;
+      for (const [dr, dc] of DIRS) {
+        let r = r0, c = c0;
+        while (inB(r - dr, c - dc) && board[(r - dr) * N + (c - dc)] === color) { r -= dr; c -= dc; }
+        const line = [];
+        while (inB(r, c) && board[r * N + c] === color) { line.push(r * N + c); r += dr; c += dc; }
+        if (line.length === 5) return line;
+      }
+    }
+    return null;
+  }
+
+  function init(opts = {}) {
+    const blackSide = opts.blackSide === 1 ? 1 : 0;
+    return {
+      game: 'gomoku', size: N, phase: 'propose', round: 1,
+      colorOf: blackSide === 0 ? [0, 1] : [1, 0],
+      proposer: 0,             // 這回合出題的顏色（0 黑 / 1 白）
+      board: new Array(N * N).fill(-1),
+      pts: [START, START],     // 依顏色：本回合持有點數
+      cells: null, commits: [null, null], bids: [null, null],
+      last: null, history: [], result: null,
+      deadline: 0
+    };
+  }
+
+  const sideOfColor = (s, color) => (s.colorOf[0] === color ? 0 : 1);
+
+  function begin(s, now) {
+    s.deadline = now + TURN_MS;
+  }
+
+  function resolve(s, now) {
+    const [b0, b1] = s.bids;   // 依顏色
+    const proposer = s.proposer;
+    let win;
+    if (b0 > b1) win = 0; else if (b1 > b0) win = 1; else win = 1 - proposer;
+    s.cells.forEach(i => { s.board[i] = win; });
+    const before = s.pts.slice();
+    s.pts = [0, 1].map(col => Math.floor((before[col] - s.bids[col]) / 2) + INCOME);
+    const rec = { round: s.round, proposer, cells: s.cells.slice(), bids: s.bids.slice(), hold: before, win, tie: b0 === b1, auto: s.autoBid ? s.autoBid.slice() : [false, false] };
+    s.history.push(rec);
+    s.last = rec;
+    const five = exactFive(s.board, win, s.cells);
+    s.cells = null; s.commits = [null, null]; s.bids = [null, null]; s.autoBid = null;
+    if (five) {
+      s.phase = 'over'; s.deadline = 0;
+      s.result = { winner: win, line: five };
+      return;
+    }
+    s.round++;
+    s.proposer = 1 - proposer;
+    if (!anyTriple(s.board)) {
+      s.phase = 'over'; s.deadline = 0;
+      s.result = { winner: -1, line: null };
+      return;
+    }
+    s.phase = 'propose';
+    begin(s, now);
+  }
+
+  function apply(state, side, a, now = Date.now()) {
+    const s = clone(state);
+    if (s.phase === 'over') throw new Error('遊戲已結束');
+    const color = s.colorOf[side];
+
+    if (a.t === 'propose') {
+      if (s.phase !== 'propose') throw new Error('現在不是出題時間');
+      if (color !== s.proposer) throw new Error('這回合不是你出題');
+      const cells = triple(a.r, a.c, a.dir);
+      if (!tripleOk(s.board, cells)) throw new Error('要選連續斜線上的 3 個空格');
+      s.cells = cells;
+      s.phase = 'bid';
+      s.commits = [null, null];
+      begin(s, now);
+      return s;
+    }
+    if (a.t === 'commit') {
+      if (s.phase !== 'bid') throw new Error('現在不是出價時間');
+      if (s.commits[color]) throw new Error('已經出價了');
+      if (typeof a.h !== 'string' || a.h.length < 16) throw new Error('出價資料不完整');
+      s.commits[color] = a.h;
+      if (s.commits[0] && s.commits[1]) { s.phase = 'reveal'; s.deadline = now + REVEAL_MS; }
+      return s;
+    }
+    if (a.t === 'reveal') {
+      // 網路層已驗證雜湊；驗證失敗會以 bid = 1 送進來（a.bad = true）
+      if (s.phase !== 'reveal') throw new Error('現在不是公開時間');
+      if (s.bids[color] != null) return s;
+      let bid = Math.floor(Number(a.bid));
+      if (!(bid >= 1 && bid <= s.pts[color]) || a.bad) bid = 1;
+      s.bids[color] = bid;
+      if (s.bids[0] != null && s.bids[1] != null) resolve(s, now);
+      return s;
+    }
+    throw new Error('未知動作');
+  }
+
+  function randomTriple(board) {
+    const opts = [];
+    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
+      for (const dir of ['dr', 'ur']) if (tripleOk(board, triple(r, c, dir))) opts.push({ r, c, dir });
+    }
+    return opts.length ? opts[rand(opts.length)] : null;
+  }
+
+  // 時間到：出題 → 隨機出題；出價 → 沒出價的人自動出 1；公開 → 沒公開的當 1
+  function timeout(state, now = Date.now()) {
+    let s = clone(state);
+    if (s.phase === 'propose') {
+      const t = randomTriple(s.board);
+      if (!t) { s.phase = 'over'; s.result = { winner: -1, line: null }; s.deadline = 0; return s; }
+      s = apply(s, sideOfColor(s, s.proposer), { t: 'propose', ...t }, now);
+      s.autoPropose = true;
+      return s;
+    }
+    if (s.phase === 'bid') {
+      s.autoBid = [!s.commits[0], !s.commits[1]];
+      // 沒出價的直接定為 1，已出價的仍走公開流程
+      [0, 1].forEach(col => { if (!s.commits[col]) { s.commits[col] = 'auto'; s.bids[col] = 1; } });
+      s.phase = 'reveal'; s.deadline = now + REVEAL_MS;
+      if (s.bids[0] != null && s.bids[1] != null) resolve(s, now);
+      return s;
+    }
+    if (s.phase === 'reveal') {
+      [0, 1].forEach(col => { if (s.bids[col] == null) s.bids[col] = 1; });
+      resolve(s, now);
+      return s;
+    }
+    return s;
+  }
+
+  return { N, START, INCOME, init, apply, timeout, triple, tripleOk, anyTriple, exactFive, sideOfColor, randomTriple };
+})();
+
+const API = { TURN_MS, wall: Wall, gomoku: Gomoku };
+if (typeof module !== 'undefined' && module.exports) module.exports = API;
+else root.HLGameRules = API;
+})(typeof window !== 'undefined' ? window : globalThis);

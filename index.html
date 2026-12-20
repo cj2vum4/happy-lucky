@@ -363,6 +363,7 @@
     border-radius: 1px;
     transform: rotate(-3deg);
   }
+  .ledger-card.game-entry::before { background: rgba(232,135,158,0.32); }
   .ledger-icon {
     font-size: 34px;
     flex-shrink: 0;
@@ -1259,6 +1260,16 @@
       <a class="ledger-quick" href="account.html?tab=monthly" aria-label="直接查看本月報表">
         <span class="lq-icon">📊</span>
         <span class="lq-text">月報</span>
+      </a>
+    </div>
+
+    <div class="ledger-card game-entry">
+      <a class="ledger-main" href="games.html">
+        <div class="ledger-icon">🎲</div>
+        <div class="ledger-body">
+          <h3>遊戲室</h3>
+          <div class="ldesc">兩支手機連線對戰 · 圍牆地盤 · 押注五子</div>
+        </div>
       </a>
     </div>
 

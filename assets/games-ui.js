@@ -1,0 +1,688 @@
+/* 遊戲室畫面（games.html）：大廳、圍牆地盤、押注五子 */
+(function () {
+'use strict';
+
+const R = window.HLGameRules;
+const Net = window.HLGameNet;
+const W = R.wall, G = R.gomoku;
+const $ = id => document.getElementById(id);
+const NAME_KEY = 'hl-review-role';       // 與評論共用 H／L 角色
+const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子' };
+const COLOR_NAMES = ['黑', '白'];
+
+let conn = null, doc = null, me = null, game = null;
+const ui = { sel: -1, breakMode: false, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
+
+/* ---------- 小工具 ---------- */
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let toastTimer = 0;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+// 內容沒變就不重設（避免動畫每次重播）
+function setHTML(el, html) {
+  if (el._h === html) return;
+  el._h = html;
+  el.innerHTML = html;
+}
+function myName() { return localStorage.getItem(NAME_KEY) === 'L' ? 'L' : 'H'; }
+function nameOf(side) {
+  const p = doc && doc.players[side];
+  return p ? p.name : (side === 0 ? '房主' : '對方');
+}
+function sideLabel(side) {
+  if (!me || me.spectator) return nameOf(side);
+  return side === me.side ? `你（${nameOf(side)}）` : nameOf(side);
+}
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === id));
+}
+function boardPx(n) {
+  const avail = Math.min(window.innerWidth, 430) - 28 - 6;
+  const cell = Math.floor(Math.min(avail, 400) / n);
+  return { cell, inner: cell * n };
+}
+
+/* ---------- 大廳 ---------- */
+function initLobby() {
+  const seg = $('whoSeg');
+  const paint = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.name === myName()));
+  seg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-name]');
+    if (!b) return;
+    localStorage.setItem(NAME_KEY, b.dataset.name);
+    paint();
+  });
+  paint();
+
+  let createGame = 'wall', firstPick = 'rand';
+  document.querySelectorAll('[data-create]').forEach(btn => btn.addEventListener('click', () => {
+    createGame = btn.dataset.create;
+    $('createTitle').textContent = `開房間・${GAME_NAMES[createGame]}`;
+    $('createLabel').textContent = createGame === 'wall' ? '誰先手（先擺放、先移動）' : '誰執黑（第一回合出題）';
+    $('createSheet').hidden = false;
+  }));
+  $('firstSeg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-first]');
+    if (!b) return;
+    firstPick = b.dataset.first;
+    $('firstSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('createGo').addEventListener('click', () => {
+    $('createSheet').hidden = true;
+    const meFirst = firstPick === 'rand' ? Math.random() < 0.5 : firstPick === 'me';
+    const initOpts = createGame === 'wall' ? { first: meFirst ? 0 : 1 } : { blackSide: meFirst ? 0 : 1 };
+    enterRoom(createGame, Net.newRoomCode(), 'host', initOpts);
+  });
+
+  document.querySelectorAll('[data-join]').forEach(btn => btn.addEventListener('click', () => {
+    const g = btn.dataset.join;
+    const input = document.querySelector(`[data-join-input="${g}"]`);
+    const code = (input.value || '').replace(/\D/g, '');
+    if (code.length !== 4) { toast('請輸入 4 位數房號'); input.focus(); return; }
+    enterRoom(g, code, 'guest');
+  }));
+  document.querySelectorAll('[data-join-input]').forEach(inp => inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.querySelector(`[data-join="${inp.dataset.joinInput}"]`).click();
+  }));
+
+  // 規則
+  $('rulesBtn').addEventListener('click', () => {
+    openRules(game || 'wall');
+  });
+  $('rulesSeg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-rules]');
+    if (b) openRules(b.dataset.rules);
+  });
+  document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => {
+    b.closest('.sheet-mask').hidden = true;
+  }));
+  document.querySelectorAll('.sheet-mask').forEach(m => m.addEventListener('click', e => { if (e.target === m) m.hidden = true; }));
+
+  // 回到上次的房間
+  const sess = Net.loadSession();
+  if (sess) {
+    $('resumeCard').hidden = false;
+    $('resumeText').textContent = `上次在「${GAME_NAMES[sess.game] || sess.game}」房間 ${sess.room}（${sess.role === 'host' ? '房主' : '加入者'}）`;
+    $('resumeBtn').onclick = () => enterRoom(sess.game, sess.room, sess.role, sess.initOpts || undefined);
+    $('resumeDrop').onclick = () => {
+      Net.clearSession();
+      try { localStorage.removeItem(`hl-game-doc:${sess.game}:${sess.room}`); } catch {}
+      $('resumeCard').hidden = true;
+    };
+  }
+
+  // 邀請連結 ?g=wall&room=1234
+  const qs = new URLSearchParams(location.search);
+  const qg = qs.get('g'), qr = (qs.get('room') || '').replace(/\D/g, '');
+  if (GAME_NAMES[qg] && qr.length === 4) {
+    if (sess && sess.game === qg && sess.room === qr) enterRoom(qg, qr, sess.role, sess.initOpts || undefined);
+    else enterRoom(qg, qr, 'guest');
+  }
+}
+
+function openRules(g) {
+  $('rulesSheet').hidden = false;
+  $('rulesSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.rules === g));
+  document.querySelectorAll('[data-rules-body]').forEach(el => { el.hidden = el.dataset.rulesBody !== g; });
+}
+
+/* ---------- 房間 ---------- */
+function enterRoom(g, room, role, initOpts) {
+  if (conn) conn.leave(false);
+  game = g; doc = null; me = null;
+  Object.assign(ui, { sel: -1, breakMode: false, cands: [], candIdx: 0, candCell: null, bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  $('hdrTitle').textContent = GAME_NAMES[g];
+  $('hdrSub').textContent = `房號 ${room}`;
+  $('roomCode').textContent = `房號 ${room}`;
+  $('board').innerHTML = '';
+  $('players').innerHTML = '';
+  $('controls').innerHTML = '';
+  setHTML($('lastInfo'), '');
+  $('hint').textContent = '連線中…';
+  $('waiting').hidden = true;
+  $('result').hidden = true;
+  $('historyBox').hidden = true;
+  showPage('page-play');
+  const url = new URL(location.href);
+  url.searchParams.set('g', g); url.searchParams.set('room', room);
+  history.replaceState(null, '', url);
+  conn = Net.connect({
+    game: g, room, role, engine: R[g], initOpts, name: myName(),
+    verify: g === 'gomoku' ? verifyReveal : null,
+    onDoc: (d, m) => { doc = d; me = m; render(); },
+    onStatus: setStatus,
+    onError: msg => toast(msg)
+  });
+}
+
+function leaveRoom() {
+  if (conn) conn.leave(true);
+  conn = null; doc = null; me = null; game = null;
+  $('hdrTitle').textContent = '遊戲室';
+  $('hdrSub').textContent = 'Happy & Lucky 線上對戰';
+  $('resumeCard').hidden = true;
+  const url = new URL(location.href);
+  url.searchParams.delete('g'); url.searchParams.delete('room');
+  history.replaceState(null, '', url);
+  showPage('page-lobby');
+}
+
+function setStatus(text, level) {
+  const el = $('netStatus');
+  el.hidden = !text || level === 'ok' || level === 'info';
+  el.textContent = text || '';
+  el.className = 'net-status' + (level === 'error' ? ' error' : '');
+  $('connDot').className = 'conn ' + (level === 'ok' ? 'ok' : level || '');
+  if (level === 'info' && text && !doc) $('hint').textContent = text;
+}
+
+async function invite() {
+  if (!conn) return;
+  const url = `${location.origin}${location.pathname}?g=${conn.game}&room=${conn.room}`;
+  const text = `來玩「${GAME_NAMES[conn.game]}」！房號 ${conn.room}`;
+  try {
+    if (navigator.share) { await navigator.share({ title: '遊戲室', text, url }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('已複製邀請連結'); }
+  catch { toast(`房號 ${conn.room}`); }
+}
+
+/* ---------- 共用渲染 ---------- */
+function activeSides(s) {
+  if (s.phase === 'over') return [];
+  if (s.game === 'wall') return [s.phase === 'place' ? W.placeSlot(s)[0] : s.turn];
+  if (s.phase === 'propose') return [G.sideOfColor(s, s.proposer)];
+  if (s.phase === 'bid') return [0, 1].filter(side => !s.commits[s.colorOf[side]]);
+  return [];
+}
+function isMyTurn(s) {
+  return !!(me && !me.spectator && me.side >= 0 && !doc.paused && activeSides(s).includes(me.side));
+}
+
+function render() {
+  if (!doc || !me) return;
+  const s = doc.state;
+  $('waiting').hidden = !(me.isHost && !doc.players[1]);
+  $('waitCode').textContent = doc.room;
+
+  if (s.phase !== 'over') ui.viewBoard = false;
+  const myTurn = isMyTurn(s);
+  const tk = `${doc.uid}:${s.turnNo || 0}:${s.round || 0}:${s.phase}:${s.placed || 0}`;
+  if (tk !== ui.turnKey) {
+    ui.turnKey = tk;
+    if (myTurn && navigator.vibrate) navigator.vibrate(35);
+  }
+
+  renderPlayers(s);
+  if (s.game === 'wall') renderWall(s, myTurn); else renderGomoku(s, myTurn);
+  renderResult(s);
+  tickTimer();
+}
+
+function renderPlayers(s) {
+  const act = activeSides(s);
+  const peers = new Set(me.peers || []);
+  const html = [0, 1].map(side => {
+    const p = doc.players[side];
+    const online = p && (peers.has(p.id) || p.id === Net.clientId());
+    let icon = '', meta = '', big = '', tag = '';
+    if (s.game === 'wall') {
+      icon = `<span class="ppiece"><i class="mini-sq" style="background:var(--p${side})"></i><i class="mini-ci" style="background:var(--p${side})"></i></span>`;
+      meta = `${side === s.first ? '先手' : '後手'} · 拆牆 ${s.breaks[side]} 次`;
+      if (s.phase === 'over') big = `${s.result.pts[side]}<small style="font-size:11px">格</small>`;
+      else {
+        const sure = securedArea(s)[side];
+        if (sure) big = `<small style="font-size:11px">已圈 </small>${sure}`;
+      }
+    } else {
+      const col = s.colorOf[side];
+      icon = `<span class="stone-ic ${col === 0 ? 'b' : 'w'}"></span>`;
+      meta = `${COLOR_NAMES[col]}棋`;
+      big = `${s.pts[col]}<small style="font-size:11px">點</small>`;
+      if (s.phase !== 'over' && s.proposer === col) tag = '<span class="ptag">出題</span>';
+    }
+    const who = !p ? '等待加入' : esc(p.name) + (me.side === side ? '<small style="font-size:11px;font-weight:400">（你）</small>' : '');
+    return `<div class="pchip ${act.includes(side) ? 'turn' : ''} ${p && !online ? 'offline' : ''}">${tag}${icon}
+      <div><div class="pname">${who}</div><div class="pmeta">${meta}${p && !online ? ' · 離線' : ''}</div></div>
+      <div class="pbig">${big}</div></div>`;
+  }).join('');
+  $('players').innerHTML = html;
+}
+
+function tickTimer() {
+  const box = $('timer');
+  if (!doc || !me || doc.state.phase === 'over' || !doc.players[1]) { box.hidden = true; return; }
+  box.hidden = false;
+  if (doc.paused || !me.deadline) {
+    $('timerFill').style.transform = 'scaleX(1)';
+    $('timerText').textContent = doc.paused ? '暫停（等待對方連線）' : '';
+    box.classList.remove('low');
+    return;
+  }
+  const total = doc.state.phase === 'reveal' ? 10000 : R.TURN_MS;
+  const left = Math.max(0, me.deadline - Date.now());
+  $('timerFill').style.transform = `scaleX(${Math.min(1, left / total)})`;
+  const sec = Math.ceil(left / 1000);
+  $('timerText').textContent = doc.state.phase === 'reveal' ? '公開出價中…' : `${sec} 秒`;
+  box.classList.toggle('low', sec <= 8);
+}
+setInterval(tickTimer, 200);
+
+function renderResult(s) {
+  const box = $('result');
+  if (s.phase !== 'over' || ui.viewBoard) { box.hidden = true; return; }
+  box.hidden = false;
+  let winSide = -1;
+  if (s.game === 'wall') winSide = s.result.winner;
+  else winSide = s.result.winner === -1 ? -1 : G.sideOfColor(s, s.result.winner);
+  let title;
+  if (winSide === -1) title = '平手';
+  else if (me.spectator || me.side < 0) title = `${nameOf(winSide)} 獲勝`;
+  else title = winSide === me.side ? '你贏了！' : '你輸了';
+  $('rTitle').textContent = title;
+  let detail = '';
+  if (s.game === 'wall') {
+    detail = `${esc(nameOf(0))}　${s.result.pts[0]} 格<br>${esc(nameOf(1))}　${s.result.pts[1]} 格`;
+  } else if (winSide === -1) {
+    detail = '棋盤上已經找不到可以出題的斜線 3 格';
+  } else {
+    detail = `${esc(nameOf(winSide))}（${COLOR_NAMES[s.result.winner]}）剛好連成五顆<br>共 ${s.history.length} 回合`;
+  }
+  $('rDetail').innerHTML = detail;
+  $('rematchBtn').hidden = me.spectator || me.side < 0;
+}
+
+/* ============================================================
+   圍牆地盤
+   ============================================================ */
+// 只含單一玩家棋子的封閉區域 → 已確保的格數
+function securedArea(s) {
+  if (s.phase === 'place') return [0, 0];
+  const sc = W.score(s);
+  const owners = {};
+  s.pieces.forEach(p => {
+    const rid = sc.regionId[p.r * 7 + p.c];
+    (owners[rid] = owners[rid] || new Set()).add(p.owner);
+  });
+  const out = [0, 0];
+  Object.entries(owners).forEach(([rid, set]) => {
+    if (set.size === 1) out[[...set][0]] += sc.regionSize[rid];
+  });
+  return out;
+}
+
+function renderWall(s, myTurn) {
+  const { cell, inner } = boardPx(7);
+  const board = $('board');
+  board.className = 'board wall';
+  board.style.width = board.style.height = `${inner + 6}px`;
+
+  const stepKey = `${s.turnNo}:${s.step}:${s.phase}:${s.placed}`;
+  if (stepKey !== ui.stepKey) { ui.stepKey = stepKey; ui.breakMode = false; if (s.step !== 'move') ui.sel = -1; }
+  if (!myTurn) { ui.sel = -1; ui.breakMode = false; }
+
+  // 區域著色：只含一方棋子的區域
+  const sc = W.score(s);
+  const owners = {};
+  if (s.phase !== 'place') s.pieces.forEach(p => {
+    const rid = sc.regionId[p.r * 7 + p.c];
+    (owners[rid] = owners[rid] || new Set()).add(p.owner);
+  });
+  const occupied = new Set(s.pieces.map(p => p.r * 7 + p.c));
+  const targets = new Set();
+  if (myTurn && s.step === 'move' && ui.sel >= 0) W.movesFor(s, ui.sel).forEach(m => targets.add(m.r * 7 + m.c));
+  const last = s.last || {};
+  const fromCell = last.move && last.side !== me.side ? last.move.from.r * 7 + last.move.from.c : -1;
+
+  const parts = [];
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
+    const i = r * 7 + c;
+    const set = owners[sc.regionId[i]];
+    let cls = 'wcell';
+    if (set && set.size === 1) cls += ` tint${[...set][0]}`;
+    else if (s.phase === 'over' && !set) cls += ' tintx';
+    if (myTurn && s.phase === 'place' && !occupied.has(i)) cls += ' placeable';
+    if (targets.has(i)) cls += ' target';
+    if (i === fromCell) cls += ' from';
+    parts.push(`<div class="${cls}" data-cell="${r},${c}" style="left:${c * cell}px;top:${r * cell}px;width:${cell}px;height:${cell}px"></div>`);
+  }
+  // 牆
+  const wallDiv = (k, cls) => {
+    const [kind, rest] = [k[0], k.slice(1)];
+    const [r, c] = rest.split('_').map(Number);
+    const t = Math.max(5, Math.round(cell * 0.13));
+    if (kind === 'h') return `<div class="wwall ${cls}" style="left:${c * cell - 2}px;top:${(r + 1) * cell - t / 2}px;width:${cell + 4}px;height:${t}px"></div>`;
+    return `<div class="wwall ${cls}" style="left:${(c + 1) * cell - t / 2}px;top:${r * cell - 2}px;width:${t}px;height:${cell + 4}px"></div>`;
+  };
+  Object.entries(s.walls).forEach(([k, b]) => {
+    const fresh = (last.wall === k && last.side !== me.side) || (s.cur && s.cur.wall === k);
+    parts.push(wallDiv(k, `b${b - 1}${fresh ? ' fresh' : ''}`));
+  });
+  if (last.brk && !s.walls[last.brk] && last.side !== me.side) parts.push(wallDiv(last.brk, 'broken'));
+  if (s.cur && s.cur.brk && !s.walls[s.cur.brk]) parts.push(wallDiv(s.cur.brk, 'broken'));
+
+  // 棋子
+  const psz = Math.round(cell * 0.7);
+  const canPick = myTurn && (s.step === 'move' || s.step === 'pick');
+  s.pieces.forEach((p, i) => {
+    const pickable = canPick && p.owner === me.side && (s.step === 'pick' || W.movesFor(s, i).length > 0);
+    const cls = `wpiece ${p.kind} o${p.owner}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}`;
+    const label = esc((doc.players[p.owner] || {}).name || '');
+    parts.push(`<div class="${cls}" data-piece="${i}" style="left:${p.c * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.55)}px">${label}</div>`);
+  });
+
+  // 蓋牆／拆牆位置
+  if (myTurn && s.step === 'wall') {
+    const keys = ui.breakMode ? W.breakable(s) : W.buildable(s);
+    keys.forEach(k => {
+      const [r, c] = k.slice(1).split('_').map(Number);
+      const th = Math.round(cell * 0.62);
+      const style = k[0] === 'h'
+        ? `left:${c * cell}px;top:${(r + 1) * cell - th / 2}px;width:${cell}px;height:${th}px`
+        : `left:${(c + 1) * cell - th / 2}px;top:${r * cell}px;width:${th}px;height:${cell}px`;
+      parts.push(`<div class="wslot ${k[0]}${ui.breakMode ? ' brk' : ''}" data-slot="${k}" style="${style}"></div>`);
+    });
+  }
+  board.innerHTML = parts.join('');
+
+  // 提示
+  const hint = $('hint');
+  hint.classList.toggle('mine', myTurn);
+  const kindName = k => (k === 'sq' ? '方形' : '圓形');
+  let text = '';
+  if (s.phase === 'over') text = '遊戲結束';
+  else if (!doc.players[1]) text = '等待對方加入…';
+  else if (doc.paused) text = '對方離線中，連線恢復後繼續';
+  else if (me.spectator || me.side < 0) text = '觀戰中';
+  else if (s.phase === 'place') {
+    const [side, kind] = W.placeSlot(s);
+    text = myTurn ? `放置你的${kindName(kind)}棋子：點任一空格` : `等待 ${nameOf(side)} 放置${kindName(kind)}棋子…`;
+  } else if (!myTurn) text = `${nameOf(s.turn)} 的回合…`;
+  else if (s.step === 'move') text = ui.sel < 0 ? '選一顆棋子（一定要走剛好 2 格）' : `點亮點移動${kindName(s.pieces[ui.sel].kind)}（方直走、圓斜走）`;
+  else if (s.step === 'pick') text = '兩顆都走不了：選一顆棋子，在它旁邊蓋牆';
+  else if (s.step === 'wall') {
+    if (ui.breakMode) text = '點 ✕ 拆掉一道牆（每場 1 次）';
+    else text = W.buildable(s).length ? '點綠色位置蓋一道牆' : '四邊都沒有位置可以蓋牆';
+  }
+  hint.textContent = text;
+
+  // 控制
+  const ctl = [];
+  if (myTurn && s.step === 'wall') {
+    const brk = W.breakable(s);
+    if (brk.length) ctl.push(ui.breakMode
+      ? '<button class="btn ghost" data-ui="nobreak">取消拆牆</button>'
+      : `<button class="btn danger" data-ui="break">拆牆（剩 ${s.breaks[me.side]} 次）</button>`);
+    if (!W.buildable(s).length && !ui.breakMode) ctl.push('<button class="btn primary" data-ui="skipwall">不蓋牆，結束回合</button>');
+  }
+  if (myTurn && s.step === 'move' && ui.sel >= 0) ctl.push('<button class="btn ghost" data-ui="desel">重選棋子</button>');
+  if (s.phase === 'over' && ui.viewBoard) ctl.push('<button class="btn primary" data-ui="showres">看結果</button>');
+  $('controls').innerHTML = ctl.join('');
+
+  // 上一手
+  let info = '';
+  if (s.phase !== 'place' && last.side != null && s.turnNo > 1 || (s.phase === 'over' && last.side != null)) {
+    const who = sideLabel(last.side);
+    if (last.skipped) info = `${esc(who)} 超時，回合跳過`;
+    else {
+      const bits = [];
+      if (last.move) bits.push(`移動${kindName(s.pieces[last.move.i].kind)}`);
+      else bits.push('沒有可走的步');
+      if (last.brk) bits.push('拆了一道牆');
+      bits.push(last.wall ? '蓋了一道牆' : '沒有蓋牆');
+      info = `${esc(who)}：${bits.join('，')}`;
+    }
+  }
+  setHTML($('lastInfo'), info);
+  $('historyBox').hidden = true;
+}
+
+function onWallTap(e) {
+  const s = doc && doc.state;
+  if (!s || s.game !== 'wall' || !isMyTurn(s)) return;
+  const slot = e.target.closest('[data-slot]');
+  if (slot) { conn.act({ t: ui.breakMode ? 'break' : 'wall', k: slot.dataset.slot }); ui.breakMode = false; return; }
+  const pieceEl = e.target.closest('[data-piece]');
+  if (pieceEl) {
+    const i = Number(pieceEl.dataset.piece);
+    const p = s.pieces[i];
+    if (p.owner !== me.side) return;
+    if (s.step === 'pick') { conn.act({ t: 'pick', i }); return; }
+    if (s.step === 'move') {
+      if (!W.movesFor(s, i).length) { toast('這顆棋子沒辦法走剛好 2 格'); return; }
+      ui.sel = ui.sel === i ? -1 : i;
+      render();
+    }
+    return;
+  }
+  const cellEl = e.target.closest('[data-cell]');
+  if (!cellEl) return;
+  const [r, c] = cellEl.dataset.cell.split(',').map(Number);
+  if (s.phase === 'place') { conn.act({ t: 'place', r, c }); return; }
+  if (s.step === 'move' && ui.sel >= 0) {
+    if (W.movesFor(s, ui.sel).some(m => m.r === r && m.c === c)) { conn.act({ t: 'move', i: ui.sel, r, c }); ui.sel = -1; }
+    else { ui.sel = -1; render(); }
+  }
+}
+
+/* ============================================================
+   押注五子
+   ============================================================ */
+const pendKey = () => `hl-gomoku-bid:${doc.room}:${doc.uid}`;
+function loadPending() { try { return JSON.parse(sessionStorage.getItem(pendKey()) || 'null'); } catch { return null; } }
+
+// 房主驗證公開的出價是否與先前送出的雜湊一致
+async function verifyReveal(state, side, action) {
+  if (action.t !== 'reveal') return action;
+  const color = state.colorOf[side];
+  const h = state.commits[color];
+  if (!h || h === 'auto') return action;
+  const calc = await Net.sha256(`${action.bid}:${action.salt}`);
+  return calc === h ? { t: 'reveal', bid: action.bid } : { t: 'reveal', bid: 1, bad: true };
+}
+
+function candidatesAt(board, r, c) {
+  const out = [];
+  [['dr', [1, 1]], ['ur', [-1, 1]]].forEach(([dir, d]) => {
+    [[r, c], [r - d[0], c - d[1]], [r + d[0], c + d[1]]].forEach(([cr, cc]) => {
+      const cells = G.triple(cr, cc, dir);
+      if (G.tripleOk(board, cells) && !out.some(o => o.cells.join() === cells.join())) out.push({ r: cr, c: cc, dir, cells });
+    });
+  });
+  return out;
+}
+
+function renderGomoku(s, myTurn) {
+  const n = 15;
+  const { cell, inner } = boardPx(n);
+  const board = $('board');
+  board.className = 'board gomoku';
+  board.style.width = board.style.height = `${inner + 6}px`;
+  const myColor = me.side >= 0 ? s.colorOf[me.side] : -1;
+
+  const stepKey = `${s.round}:${s.phase}`;
+  if (stepKey !== ui.stepKey) {
+    ui.stepKey = stepKey;
+    ui.cands = []; ui.candIdx = 0; ui.candCell = null;
+    if (s.phase === 'bid') ui.bid = Math.min(Math.max(1, ui.bid), s.pts[myColor] || 1);
+  }
+
+  const parts = [];
+  const pos = i => ({ x: (i % n + 0.5) * cell, y: (Math.floor(i / n) + 0.5) * cell });
+  for (let k = 0; k < n; k++) {
+    parts.push(`<div class="gline" style="left:${cell / 2}px;top:${(k + 0.5) * cell - 0.5}px;width:${inner - cell}px;height:1px"></div>`);
+    parts.push(`<div class="gline" style="top:${cell / 2}px;left:${(k + 0.5) * cell - 0.5}px;height:${inner - cell}px;width:1px"></div>`);
+  }
+  [[3, 3], [3, 11], [7, 7], [11, 3], [11, 11]].forEach(([r, c]) => parts.push(`<div class="gstar" style="left:${(c + 0.5) * cell}px;top:${(r + 0.5) * cell}px"></div>`));
+  const fresh = new Set(s.last ? s.last.cells : []);
+  const winLine = new Set(s.result && s.result.line ? s.result.line : []);
+  const ssz = Math.round(cell * 0.88);
+  s.board.forEach((v, i) => {
+    if (v < 0) return;
+    const { x, y } = pos(i);
+    parts.push(`<div class="gstone ${v === 0 ? 'b' : 'w'}${fresh.has(i) ? ' fresh' : ''}${winLine.has(i) ? ' win' : ''}" style="left:${x}px;top:${y}px;width:${ssz}px;height:${ssz}px"></div>`);
+  });
+  const msz = Math.round(cell * 0.9);
+  if (s.cells) s.cells.forEach(i => { const { x, y } = pos(i); parts.push(`<div class="gmark offer" style="left:${x}px;top:${y}px;width:${msz}px;height:${msz}px"></div>`); });
+  const cand = ui.cands[ui.candIdx];
+  if (myTurn && s.phase === 'propose' && cand) cand.cells.forEach(i => { const { x, y } = pos(i); parts.push(`<div class="gmark preview" style="left:${x}px;top:${y}px;width:${msz}px;height:${msz}px"></div>`); });
+  parts.push('<div class="gtap" data-gtap="1"></div>');
+  board.innerHTML = parts.join('');
+  board.dataset.cell = cell;
+
+  // 提示與控制
+  const hint = $('hint');
+  hint.classList.toggle('mine', myTurn);
+  const ctl = [];
+  const proposerName = nameOf(G.sideOfColor(s, s.proposer));
+  let text = '';
+  const committed = myColor >= 0 && !!s.commits[myColor];
+  if (s.phase === 'over') text = '遊戲結束';
+  else if (!doc.players[1]) text = '等待對方加入…';
+  else if (doc.paused) text = '對方離線中，連線恢復後繼續';
+  else if (s.phase === 'propose') {
+    text = myTurn
+      ? '點棋盤選連續斜線上的 3 個空格（再點同一格換方向）'
+      : `第 ${s.round} 回合：等待 ${proposerName}（${COLOR_NAMES[s.proposer]}）出題…`;
+    if (myTurn) {
+      ctl.push(`<button class="btn primary" data-ui="propose" ${cand ? '' : 'disabled'}>確定出題</button>`);
+      if (ui.cands.length > 1) ctl.push(`<button class="btn" data-ui="nextcand">換方向（${ui.candIdx + 1}/${ui.cands.length}）</button>`);
+    }
+  } else if (s.phase === 'bid') {
+    const tieNote = `同價由${COLOR_NAMES[1 - s.proposer]}得`;
+    if (me.spectator || me.side < 0) text = '雙方暗標中…';
+    else if (!committed) {
+      text = `暗標出價：高的人拿下這 3 格（${tieNote}）`;
+      const max = s.pts[myColor];
+      ui.bid = Math.min(Math.max(1, ui.bid), max);
+      ctl.push(`<div class="bidbox">
+        <div class="bid-row"><button class="btn" data-ui="bidminus">−</button><div class="bid-num" id="bidNum">${ui.bid}</div><button class="btn" data-ui="bidplus">＋</button></div>
+        <input class="bid-range" id="bidRange" type="range" min="1" max="${max}" value="${ui.bid}">
+        <div class="bid-quick"><button class="btn small" data-ui="bidset" data-v="1">1</button><button class="btn small" data-ui="bidset" data-v="${Math.max(1, Math.floor(max / 2))}">一半</button><button class="btn small" data-ui="bidset" data-v="${max}">全部 ${max}</button></div>
+        <button class="btn primary bid-go" data-ui="bidgo">暗標送出</button>
+        <div class="note" style="margin-top:6px">送出後剩下 <b id="bidLeft">${Math.floor((max - ui.bid) / 2)}</b> 點留到下回合（再 +10）</div>
+      </div>`);
+    } else {
+      const pend = loadPending();
+      text = '已出價，等待對方…';
+      ctl.push(`<div class="bid-wait">你出價 <b>${pend && pend.round === s.round ? pend.bid : '?'}</b> 點</div>`);
+    }
+    if (doc.players[1]) {
+      ctl.push(`<div style="width:100%;text-align:center">${[0, 1].map(col => `<span class="flag ${s.commits[col] ? 'done' : ''}">${COLOR_NAMES[col]} ${esc(nameOf(G.sideOfColor(s, col)))}：${s.commits[col] ? '已出價' : '思考中'}</span>`).join('')}</div>`);
+    }
+  } else if (s.phase === 'reveal') {
+    text = '公開出價中…';
+    autoReveal(s, myColor);
+  }
+  if (s.phase === 'over' && ui.viewBoard) ctl.push('<button class="btn primary" data-ui="showres">看結果</button>');
+  hint.textContent = text;
+  $('controls').innerHTML = ctl.join('');
+  const range = $('bidRange');
+  if (range) range.addEventListener('input', () => { ui.bid = Number(range.value); $('bidNum').textContent = ui.bid; $('bidLeft').textContent = Math.floor((s.pts[myColor] - ui.bid) / 2); });
+
+  // 上一回合
+  const L = s.last;
+  if (L) {
+    const winName = nameOf(G.sideOfColor(s, L.win));
+    const autoNote = col => (L.auto && L.auto[col] ? '（超時）' : '');
+    setHTML($('lastInfo'), `<span class="reveal">第 ${L.round} 回合　黑 <b>${L.bids[0]}</b>${autoNote(0)} ／ 白 <b>${L.bids[1]}</b>${autoNote(1)}<br>→ ${esc(winName)}（${COLOR_NAMES[L.win]}）拿下 3 格${L.tie ? '（同價，後手得）' : ''}</span>`);
+  } else setHTML($('lastInfo'), '');
+  const hb = $('historyBox');
+  hb.hidden = !s.history.length;
+  $('historyList').innerHTML = s.history.map(h =>
+    `<li>${COLOR_NAMES[h.proposer]}出題｜黑 ${h.bids[0]}（持有 ${h.hold[0]}）vs 白 ${h.bids[1]}（持有 ${h.hold[1]}）→ ${COLOR_NAMES[h.win]}得${h.tie ? '（同價）' : ''}</li>`).join('');
+}
+
+function autoReveal(s, myColor) {
+  if (myColor < 0 || !s.commits[myColor] || s.commits[myColor] === 'auto' || s.bids[myColor] != null) return;
+  if (Date.now() - ui.revealAt < 1500) return;
+  const pend = loadPending();
+  if (!pend || pend.round !== s.round) return;
+  ui.revealAt = Date.now();
+  conn.act({ t: 'reveal', bid: pend.bid, salt: pend.salt });
+  // 萬一訊息遺失，1.6 秒後再檢查一次
+  setTimeout(() => { if (doc && doc.state.phase === 'reveal') render(); }, 1600);
+}
+
+async function sendBid() {
+  const s = doc.state;
+  const myColor = s.colorOf[me.side];
+  const bid = Math.min(Math.max(1, Math.floor(ui.bid)), s.pts[myColor]);
+  const salt = Net.randomSalt();
+  const h = await Net.sha256(`${bid}:${salt}`);
+  sessionStorage.setItem(pendKey(), JSON.stringify({ round: s.round, bid, salt }));
+  conn.act({ t: 'commit', h });
+}
+
+function onGomokuTap(e) {
+  const s = doc && doc.state;
+  if (!s || s.game !== 'gomoku' || !isMyTurn(s) || s.phase !== 'propose') return;
+  if (!e.target.closest('[data-gtap]')) return;
+  const board = $('board');
+  const cell = Number(board.dataset.cell);
+  const rect = e.target.getBoundingClientRect();
+  const c = Math.floor((e.clientX - rect.left) / cell), r = Math.floor((e.clientY - rect.top) / cell);
+  if (r < 0 || r >= 15 || c < 0 || c >= 15) return;
+  const key = `${r},${c}`;
+  if (ui.candCell === key && ui.cands.length) {
+    ui.candIdx = (ui.candIdx + 1) % ui.cands.length;
+  } else {
+    ui.cands = candidatesAt(s.board, r, c);
+    ui.candIdx = 0; ui.candCell = key;
+    if (!ui.cands.length) toast('這裡排不出斜線 3 個空格');
+  }
+  render();
+}
+
+/* ---------- 事件 ---------- */
+function onControl(e) {
+  const b = e.target.closest('[data-ui]');
+  if (!b || !doc) return;
+  const s = doc.state;
+  switch (b.dataset.ui) {
+    case 'break': ui.breakMode = true; render(); break;
+    case 'nobreak': ui.breakMode = false; render(); break;
+    case 'skipwall': conn.act({ t: 'skipwall' }); break;
+    case 'desel': ui.sel = -1; render(); break;
+    case 'showres': ui.viewBoard = false; render(); break;
+    case 'propose': {
+      const cand = ui.cands[ui.candIdx];
+      if (cand) conn.act({ t: 'propose', r: cand.r, c: cand.c, dir: cand.dir });
+      break;
+    }
+    case 'nextcand': ui.candIdx = (ui.candIdx + 1) % ui.cands.length; render(); break;
+    case 'bidminus': ui.bid = Math.max(1, ui.bid - 1); render(); break;
+    case 'bidplus': ui.bid = Math.min(s.pts[s.colorOf[me.side]], ui.bid + 1); render(); break;
+    case 'bidset': ui.bid = Number(b.dataset.v); render(); break;
+    case 'bidgo': b.disabled = true; sendBid().catch(err => { toast('出價失敗：' + err.message); b.disabled = false; }); break;
+  }
+}
+
+function init() {
+  initLobby();
+  $('board').addEventListener('click', e => {
+    if (!doc) return;
+    if (doc.state.game === 'wall') onWallTap(e); else onGomokuTap(e);
+  });
+  $('controls').addEventListener('click', onControl);
+  $('inviteBtn').addEventListener('click', invite);
+  $('waitInvite').addEventListener('click', invite);
+  $('leaveBtn').addEventListener('click', () => {
+    const playing = doc && doc.players[1] && doc.state.phase !== 'over';
+    if (playing && !confirm('確定離開這個房間？')) return;
+    leaveRoom();
+  });
+  $('backLobbyBtn').addEventListener('click', leaveRoom);
+  $('rematchBtn').addEventListener('click', () => conn && conn.act({ t: '__rematch' }));
+  $('viewBoardBtn').addEventListener('click', () => { ui.viewBoard = true; render(); });
+  let rt = 0;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+}
+
+init();
+})();
