@@ -307,3 +307,9 @@ button { font-family: inherit; color: inherit; }
 .wwall.tobreak.unpicked { animation: none; opacity: .35; }
 .wbrkpick { position: absolute; z-index: 7; cursor: pointer; }
 @keyframes blink { from { opacity: 1; } to { opacity: .25; } }
+
+/* 跟電腦玩 */
+.ai-btn { width: 100%; margin-top: 10px; border-style: dashed; }
+.sheet .note { font-size: 12.5px; color: var(--coffee-light); }
+.thinking-dots::after { content: ''; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }

@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.9';
+const UI_VERSION = '2026-12-20.10';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -10,6 +10,9 @@ const Net = window.HLGameNet;
 const W = R.wall, G = R.gomoku;
 const $ = id => document.getElementById(id);
 const NAME_KEY = 'hl-review-role';       // 與評論共用 H／L 角色
+const AI_LEVEL_KEY = 'hl-game-ai-level';
+const LOCAL_KEY = g => `hl-game-local:${g}`;   // 跟電腦玩的進度（重新整理可接著下）
+const AI_LEVEL_NAMES = { easy: '簡單', normal: '普通', hard: '很強' };
 const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子' };
 const COLOR_NAMES = ['黑', '白'];
 
@@ -93,6 +96,34 @@ function initLobby() {
     if (e.key === 'Enter') document.querySelector(`[data-join="${inp.dataset.joinInput}"]`).click();
   }));
 
+  // 跟電腦玩
+  let aiGame = 'wall', aiFirst = 'rand';
+  const aiLevel = () => (AI_LEVEL_NAMES[localStorage.getItem(AI_LEVEL_KEY)] ? localStorage.getItem(AI_LEVEL_KEY) : 'hard');
+  const paintLevel = () => $('aiLevelSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.level === aiLevel()));
+  document.querySelectorAll('[data-ai]').forEach(btn => btn.addEventListener('click', () => {
+    aiGame = btn.dataset.ai;
+    $('aiTitle').textContent = `跟電腦玩・${GAME_NAMES[aiGame]}`;
+    paintLevel();
+    $('aiSheet').hidden = false;
+  }));
+  $('aiLevelSeg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-level]');
+    if (!b) return;
+    localStorage.setItem(AI_LEVEL_KEY, b.dataset.level);
+    paintLevel();
+  });
+  $('aiFirstSeg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-first]');
+    if (!b) return;
+    aiFirst = b.dataset.first;
+    $('aiFirstSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('aiGo').addEventListener('click', () => {
+    $('aiSheet').hidden = true;
+    const meFirst = aiFirst === 'rand' ? Math.random() < 0.5 : aiFirst === 'me';
+    enterLocal(aiGame, { first: meFirst ? 0 : 1 }, aiLevel(), null);
+  });
+
   // 規則
   $('rulesBtn').addEventListener('click', () => {
     openRules(game || 'wall');
@@ -117,6 +148,15 @@ function initLobby() {
       try { localStorage.removeItem(`hl-game-doc:${sess.game}:${sess.room}`); } catch {}
       $('resumeCard').hidden = true;
     };
+  } else {
+    // 跟電腦玩到一半（重新整理或關掉頁面）
+    const saved = loadLocal('wall');
+    if (saved) {
+      $('resumeCard').hidden = false;
+      $('resumeText').textContent = `上次跟電腦（${AI_LEVEL_NAMES[saved.level] || ''}）玩「${GAME_NAMES[saved.game]}」還沒下完`;
+      $('resumeBtn').onclick = () => enterLocal(saved.game, saved.initOpts, saved.level, saved);
+      $('resumeDrop').onclick = () => { localStorage.removeItem(LOCAL_KEY(saved.game)); $('resumeCard').hidden = true; };
+    }
   }
 
   // 邀請連結 ?g=wall&room=1234
@@ -139,6 +179,7 @@ function enterRoom(g, room, role, initOpts) {
   if (conn) conn.leave(false);
   game = g; doc = null; me = null;
   Object.assign(ui, { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  $('inviteBtn').hidden = false;
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `房號 ${room}`;
   $('roomCode').textContent = `房號 ${room}`;
@@ -164,9 +205,143 @@ function enterRoom(g, room, role, initOpts) {
   });
 }
 
+/* ---------- 跟電腦玩 ---------- */
+function loadLocal(g) {
+  try {
+    const d = JSON.parse(localStorage.getItem(LOCAL_KEY(g)) || 'null');
+    return d && d.state && d.state.phase !== 'over' ? d : null;
+  } catch { return null; }
+}
+function enterLocal(g, initOpts, level, saved) {
+  if (conn) conn.leave(false);
+  game = g; doc = null; me = null;
+  Object.assign(ui, { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  $('hdrTitle').textContent = GAME_NAMES[g];
+  $('hdrSub').textContent = `跟電腦玩・${AI_LEVEL_NAMES[level]}`;
+  $('roomCode').textContent = `電腦對戰・${AI_LEVEL_NAMES[level]}`;
+  $('board').innerHTML = '';
+  $('players').innerHTML = '';
+  $('controls').innerHTML = '';
+  setHTML($('lastInfo'), '');
+  $('hint').textContent = '';
+  $('waiting').hidden = true;
+  $('result').hidden = true;
+  $('historyBox').hidden = true;
+  $('inviteBtn').hidden = true;
+  setStatus('', 'ok');
+  showPage('page-play');
+  const url = new URL(location.href);
+  url.searchParams.delete('g'); url.searchParams.delete('room');
+  history.replaceState(null, '', url);
+  conn = connectLocal({ game: g, initOpts, level, saved, name: myName(), onDoc: (d, m) => { doc = d; me = m; render(); }, onError: msg => toast(msg) });
+}
+
+// 跟網路連線同樣的介面（act / leave / getDoc），但房主、對手都在這支手機上；電腦固定是 side 1
+function connectLocal(opts) {
+  const { game: g, level } = opts;
+  const engine = R[g];
+  const AI_SIDE = 1;
+  const meInfo = { id: Net.clientId(), name: opts.name, isHost: true, side: 0, spectator: false, local: true };
+  let d = opts.saved || {
+    uid: Math.random().toString(36).slice(2, 10), game: g, room: 'AI', local: true, level,
+    state: engine.init(opts.initOpts || {}), players: [{ id: meInfo.id, name: opts.name }, { id: 'cpu', name: '電腦' }],
+    seq: 0, paused: false, initOpts: opts.initOpts || {}
+  };
+  d.players[0].name = opts.name;
+  d.state.deadline = 0;              // 跟電腦玩不計時
+  d.thinking = false;
+  let closed = false, reqId = 0, worker = null, timers = [];
+  const save = () => { try { localStorage.setItem(LOCAL_KEY(g), JSON.stringify({ ...d, thinking: false })); } catch {} };
+  const emit = () => { if (!closed) opts.onDoc(d, { ...meInfo, deadline: 0, peers: [meInfo.id, 'cpu'] }); };
+  const later = (fn, ms) => { const t = setTimeout(() => { timers = timers.filter(x => x !== t); if (!closed) fn(); }, ms); timers.push(t); };
+  function setState(next) {
+    next.deadline = 0;
+    d.state = next; d.seq++;
+    save();
+    emit();
+  }
+  function aiTurn(s) {
+    if (s.phase === 'over') return false;
+    if (s.game === 'wall') return (s.phase === 'place' ? W.placeSlot(s)[0] : s.turn) === AI_SIDE;
+    return false;
+  }
+  function getWorker() {
+    if (worker || typeof Worker === 'undefined') return worker;
+    try {
+      worker = new Worker(`assets/game-ai-worker.js?v=${encodeURIComponent(UI_VERSION)}`);
+      worker.onmessage = e => onAnswer(e.data);
+      worker.onerror = () => { try { worker.terminate(); } catch {} worker = false; maybeThink(true); };
+    } catch { worker = false; }
+    return worker;
+  }
+  let pending = null;
+  function maybeThink(force) {
+    const s = d.state;
+    if (closed || !aiTurn(s) || (d.thinking && !force)) return;
+    d.thinking = true;
+    emit();
+    const id = ++reqId;
+    pending = { id, seq: d.seq, started: Date.now() };
+    const w = getWorker();
+    const msg = { id, game: g, state: s, side: AI_SIDE, level };
+    if (w) w.postMessage(msg);
+    else later(() => {          // 沒有 Worker（很舊的瀏覽器）：直接在畫面執行緒算
+      try { const r = window.HLGameAI[g].choose(s, AI_SIDE, { level }); onAnswer({ id, actions: r.actions, info: r.info }); }
+      catch (err) { onAnswer({ id, error: err.message }); }
+    }, 30);
+  }
+  function onAnswer(res) {
+    if (closed || !pending || res.id !== pending.id || d.seq !== pending.seq) return;
+    const started = pending.started;
+    pending = null;
+    if (res.error || !res.actions || !res.actions.length) {
+      d.thinking = false; emit();
+      opts.onError('電腦出錯了：' + (res.error || '沒有可以走的步'));
+      return;
+    }
+    // 至少「想」0.7 秒，移動和蓋牆之間停一下，看得清楚電腦做了什麼
+    const acts = res.actions.slice();
+    const step = () => {
+      const a = acts.shift();
+      try { setState(engine.apply(d.state, AI_SIDE, a, Date.now())); }
+      catch (err) { d.thinking = false; emit(); opts.onError('電腦出錯了：' + err.message); return; }
+      if (acts.length) later(step, 750);
+      else { d.thinking = false; emit(); maybeThink(); }
+    };
+    later(step, Math.max(0, 700 - (Date.now() - started)));
+  }
+  function act(a) {
+    if (closed) return;
+    try {
+      if (a.t === '__rematch') {
+        const prev = d.initOpts || {};
+        d.initOpts = { first: 1 - (prev.first || 0) };
+        d.uid = Math.random().toString(36).slice(2, 10);
+        d.thinking = false; pending = null;
+        setState(engine.init(d.initOpts));
+      } else {
+        if (d.thinking) throw new Error('電腦還在想，等一下');
+        setState(engine.apply(d.state, meInfo.side, a, Date.now()));
+      }
+      maybeThink();
+    } catch (err) {
+      opts.onError(err.message || String(err));
+    }
+  }
+  function leave(clear) {
+    closed = true;
+    timers.forEach(clearTimeout); timers = [];
+    if (worker) { try { worker.terminate(); } catch {} }
+    if (clear) localStorage.removeItem(LOCAL_KEY(g));
+  }
+  setTimeout(() => { emit(); maybeThink(); }, 0);
+  return { act, leave, me: meInfo, getDoc: () => d, room: 'AI', game: g, local: true };
+}
+
 function leaveRoom() {
   if (conn) conn.leave(true);
   conn = null; doc = null; me = null; game = null;
+  $('inviteBtn').hidden = false;
   $('hdrTitle').textContent = '遊戲室';
   $('hdrSub').textContent = 'Happy & Lucky 線上對戰';
   $('resumeCard').hidden = true;
@@ -235,6 +410,7 @@ function render() {
 
   renderPlayers(s);
   if (s.game === 'wall') renderWall(s, myTurn); else renderGomoku(s, myTurn);
+  if (doc.local && doc.thinking && s.phase !== 'over') $('hint').innerHTML = '電腦思考中<span class="thinking-dots"></span>';
   renderResult(s);
   tickTimer();
 }
@@ -274,7 +450,7 @@ function renderPlayers(s) {
 
 function tickTimer() {
   const box = $('timer');
-  if (!doc || !me || doc.state.phase === 'over' || !doc.players[1]) { box.hidden = true; return; }
+  if (!doc || !me || doc.local || doc.state.phase === 'over' || !doc.players[1]) { box.hidden = true; return; }
   box.hidden = false;
   if (doc.paused || !me.deadline) {
     $('timerFill').style.transform = 'scaleX(1)';
@@ -408,7 +584,7 @@ function renderWall(s, myTurn) {
   s.pieces.forEach((p, i) => {
     const pickable = canPick && p.owner === me.side && W.movesFor(s, i).length > 0;
     const cls = `wpiece ${p.kind} o${p.owner}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}`;
-    const label = esc((doc.players[p.owner] || {}).name || '');
+    const label = esc(Array.from((doc.players[p.owner] || {}).name || '')[0] || '');   // 棋子上只放一個字（電腦 → 電）
     parts.push(`<div class="${cls}" data-piece="${i}" style="left:${p.c * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.55)}px">${label}</div>`);
   });
 
@@ -748,7 +924,7 @@ function init() {
   $('waitInvite').addEventListener('click', invite);
   $('leaveBtn').addEventListener('click', () => {
     const playing = doc && doc.players[1] && doc.state.phase !== 'over';
-    if (playing && !confirm('確定離開這個房間？')) return;
+    if (playing && !confirm(doc.local ? '確定離開？這一局會直接放棄' : '確定離開這個房間？')) return;
     leaveRoom();
   });
   $('backLobbyBtn').addEventListener('click', leaveRoom);

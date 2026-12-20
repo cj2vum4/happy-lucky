@@ -31,7 +31,7 @@
     <section class="page active" id="page-lobby">
       <div class="hero">
         <div class="hero-title">遊戲室</div>
-        <div class="hero-sub">兩支手機連線對戰 · 一人開房、一人輸入房號</div>
+        <div class="hero-sub">兩支手機連線對戰 · 一人開房、一人輸入房號；也可以跟電腦練習</div>
       </div>
 
       <div class="who">
@@ -65,6 +65,7 @@
             <button type="button" class="btn" data-join="wall">加入</button>
           </div>
         </div>
+        <button type="button" class="btn ai-btn" data-ai="wall">🤖 跟電腦玩</button>
       </div>
 
       <div class="game-card" data-game="gomoku">
@@ -143,6 +144,30 @@
     <div class="sheet-btns">
       <button type="button" class="btn ghost" data-close>取消</button>
       <button type="button" class="btn primary" id="createGo">建立房間</button>
+    </div>
+  </div>
+</div>
+
+<!-- 跟電腦玩 -->
+<div class="sheet-mask" id="aiSheet" hidden>
+  <div class="sheet">
+    <div class="sheet-title" id="aiTitle">跟電腦玩・圍牆地盤</div>
+    <div class="sheet-label">電腦難度</div>
+    <div class="seg wide" id="aiLevelSeg">
+      <button type="button" data-level="easy">簡單</button>
+      <button type="button" data-level="normal">普通</button>
+      <button type="button" data-level="hard" class="on">很強</button>
+    </div>
+    <div class="sheet-label">誰先手（先擺放、先移動）</div>
+    <div class="seg wide" id="aiFirstSeg">
+      <button type="button" data-first="rand" class="on">抽籤</button>
+      <button type="button" data-first="me">我</button>
+      <button type="button" data-first="them">電腦</button>
+    </div>
+    <p class="note" style="margin:10px 2px 0">跟電腦玩不計時，可以慢慢想。</p>
+    <div class="sheet-btns">
+      <button type="button" class="btn ghost" data-close>取消</button>
+      <button type="button" class="btn primary" id="aiGo">開始</button>
     </div>
   </div>
 </div>
@@ -228,7 +253,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.9';
+window.GAME_BUILD = '2026-12-20.10';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();
@@ -244,7 +269,7 @@ window.HLGameForceUpdate = async function () {
   location.reload();
 };
 window.HLGameBuildGuard = function (uiVersion) {
-  const got = [window.HLGameRules && window.HLGameRules.VERSION, window.HLGameNet && window.HLGameNet.VERSION, uiVersion];
+  const got = [window.HLGameRules && window.HLGameRules.VERSION, window.HLGameNet && window.HLGameNet.VERSION, window.HLGameAI && window.HLGameAI.VERSION, uiVersion];
   if (got.every(v => v === window.GAME_BUILD)) return true;
   const tried = sessionStorage.getItem('hl-game-build-retry');
   if (tried !== window.GAME_BUILD) {
@@ -258,6 +283,7 @@ window.HLGameBuildGuard = function (uiVersion) {
 </script>
 <script src="assets/game-rules.js"></script>
 <script src="assets/game-net.js"></script>
+<script src="assets/game-ai.js"></script>
 <script src="assets/games-ui.js"></script>
 </body>
 </html>

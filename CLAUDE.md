@@ -108,11 +108,13 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 - 圍牆地盤走法（2026-12 使用者更正）：方形上下左右直線 1～2 格；圓形斜走 1 格（象棋的相、九宮格內）；拆牆在**移動前**、只能拆這次移動路上的一道牆，拆完穿過去照常蓋牆，每人每場 1 次
 - 圍牆地盤（2026-12 第二次更正）：圓形斜走 = 「先上下再左右」或「先左右再上下」兩條路線，任一條通就能走（路上沒牆、中間那格沒棋子）；**第三次更正：圓形也可以只走 1 格（上下左右），或走 L 型 2 格（＝上述斜對角）**；兩條各剩一道牆時可選拆哪一道。不拆牆走不了但還有次數 → 一定要拆牆走；兩顆都完全走不了 → 整回合自動跳過（不蓋牆，`state.skips` 記錄）；雙方連續都卡住 → 提前結束照區域計分（`result.stuck`）；蓋牆前可 `{t:'undo'}` 撤銷移動（從 `snap` 還原棋子／牆／拆牆次數，計時照走）
 - 檔案：`assets/game-rules.js`（純規則引擎，可在 node 測試，不碰 DOM／網路）、`assets/game-net.js`（連線）、`assets/games-ui.js`（畫面）、`assets/games.css`
+- 跟電腦玩（目前只有圍牆地盤）：`assets/game-ai.js`（`window.HLGameAI`，純邏輯；negamax＋alpha-beta＋逐層加深，評估＝已封閉區域＋爭奪區用各棋子走法距離分地盤＋拆牆次數）、`assets/game-ai-worker.js`（Web Worker，`?v=版本` 載入同版規則與 AI）。AI 走法產生必須與 `game-rules.js` 的 `movesFor` 一致（改走法時兩邊一起改並重跑比對測試）
+- 電腦對戰在 `games-ui.js` 的 `connectLocal()`：介面同 `HLGameNet.connect`，電腦固定 side 1、不計時、不連網，進度存 `localStorage['hl-game-local:{game}']`（大廳可接著下）；難度 `hl-game-ai-level`：easy（1 層＋隨機）／normal（2 層、偶爾次佳）／hard（逐層加深約 2.6 秒）
 - 連線走 Supabase Realtime **Broadcast + Presence**（頻道 `hlgame:{game}:{房號}`），**不寫任何資料表**；房主那支手機持有權威 state、驗證動作與計時，加入者只送動作；第三支裝置是觀戰
 - 房主 state 存 localStorage（`hl-game-doc:{game}:{房號}`），重新整理可回房間；對手離線時計時暫停
 - 押注五子的暗標是 commit-reveal：先送 `sha256(出價:salt)`，雙方都送出後才公開，由房主驗證雜湊
 - 名稱、畫面皆為自製，不使用節目名稱／logo／美術
-- **版本號必須同步**：改任何遊戲檔案時，`game-rules.js` 的 `VERSION`、`game-net.js` 的 `VERSION`、`games-ui.js` 的 `UI_VERSION`、`games.html` 的 `window.GAME_BUILD` 四個要改成同一個新值（再加 sw.js 版本號）。頁面發現腳本版本不一致會自動清快取重載；連線時雙方版本不同會顯示「更新」按鈕
+- **版本號必須同步**：改任何遊戲檔案時，`game-rules.js` 的 `VERSION`、`game-net.js` 的 `VERSION`、`game-ai.js` 的 `VERSION`、`games-ui.js` 的 `UI_VERSION`、`games.html` 的 `window.GAME_BUILD` 五個要改成同一個新值（再加 sw.js 版本號）。頁面發現腳本版本不一致會自動清快取重載；連線時雙方版本不同會顯示「更新」按鈕
 - sw.js 對 script／style 用網路優先（2026-12 起），避免兩支手機跑不同版本的程式
 
 ## Service worker 注意

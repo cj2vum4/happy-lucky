@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026-12-20.9';
+const VERSION = '2026-12-20.10';
 const CORE_CACHE = `happy-lucky-core-${VERSION}`;
 const RUNTIME_CACHE = `happy-lucky-runtime-${VERSION}`;
 const IMAGE_CACHE = `happy-lucky-images-${VERSION}`;
@@ -26,6 +26,7 @@ const CORE_ASSETS = [
   './assets/game-rules.js',
   './assets/game-net.js',
   './assets/games-ui.js',
+  './assets/game-ai.js',
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/icon-512-maskable.png',
@@ -160,7 +161,7 @@ self.addEventListener('fetch', event => {
   }
 
   // 腳本與樣式網路優先（避免兩支手機跑不同版本的程式），斷網才用快取；字型維持先用快取
-  if (['style', 'script'].includes(request.destination)) {
+  if (['style', 'script', 'worker'].includes(request.destination)) {
     event.respondWith(networkFirst(request, { timeout: 3500 }));
     return;
   }
