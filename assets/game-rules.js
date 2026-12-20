@@ -280,7 +280,8 @@ const Wall = (() => {
    - 15×15（下在線的交叉點），board[i] = -1 空 / 0 黑 / 1 白
    - colorOf[side]：side 執的顏色；黑先出題，之後每回合輪流
    - 出題：出題者依序點選一條線上連續的 3 個空交叉點（橫、直、斜都可以），點的順序 = 標的順序
-   - 逐格暗標：一格一格標，雙方同時秘密出價，高者在該格放自己的棋子；同價 → 非出題者（後手）得
+   - 逐格暗標：一格一格標，雙方同時秘密出價，高者拿下該格；同價 → 非出題者（後手）得
+   - 3 格都標完才一起公布結果、放上棋子（標的過程中不知道前面的格子誰拿到）
    - 點數：3 格共用本回合持有點數；每格至少 1，且要替後面還沒標的格子各留 1
            3 格標完後：雙方剩下的點數 floor(/2) 留下回合，下回合 +10；開局 10
    - 3 格都標完才判定：剛好 5 連獲勝（6 連以上不算）；雙方都剛好 5 連 → 平手
@@ -368,12 +369,11 @@ const Gomoku = (() => {
 
   function begin(s, now) { s.deadline = now + TURN_MS; }
 
-  // 一格標完：放棋子；3 格都標完才結算點數與勝負
+  // 一格標完：先記下結果（還不放棋子）；3 格都標完才一起放棋子、結算點數與勝負
   function resolveCell(s, now) {
     const [b0, b1] = s.bids;
     const win = b0 > b1 ? 0 : b1 > b0 ? 1 : 1 - s.proposer;
     const cell = s.cells[s.idx];
-    s.board[cell] = win;
     s.spent = [s.spent[0] + b0, s.spent[1] + b1];
     s.cellRes.push({ cell, bids: [b0, b1], win, tie: b0 === b1, auto: s.autoBid ? s.autoBid.slice() : [false, false] });
     s.commits = [null, null]; s.bids = [null, null]; s.autoBid = null;
@@ -383,7 +383,8 @@ const Gomoku = (() => {
       begin(s, now);
       return;
     }
-    // 回合結束
+    // 回合結束：一起放上 3 顆棋子
+    s.cellRes.forEach(x => { s.board[x.cell] = x.win; });
     const hold = s.pts.slice();
     const rec = { round: s.round, proposer: s.proposer, cells: s.cells.slice(), hold, spent: s.spent.slice(), res: s.cellRes };
     s.history.push(rec);
@@ -481,7 +482,7 @@ const Gomoku = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.6';
+const VERSION = '2026-12-20.7';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;

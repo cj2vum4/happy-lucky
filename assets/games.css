@@ -226,6 +226,7 @@ button { font-family: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: center; font-weight: 700; line-height: 1;
 }
 .gmark.offer.cur { border: 3px solid var(--pea-dark); background: rgba(232,135,158,.45); color: var(--pea-dark); animation: pulse 0.9s infinite alternate; }
+.gmark.offer.done { border: 2px solid var(--coffee); background: rgba(120,90,70,.28); color: #fff; text-shadow: 0 0 2px rgba(0,0,0,.4); }
 .gmark.offer.next { border: 2px dashed var(--pea-dark); background: rgba(255,255,255,.5); color: var(--pea-dark); opacity: .8; }
 .gmark.preview { border: 3px dashed var(--coffee); background: rgba(255,255,255,.6); color: var(--coffee); }
 .bid-cell { text-align: center; font-size: 13px; margin-bottom: 6px; color: var(--coffee-light); }

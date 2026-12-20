@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.6';
+const UI_VERSION = '2026-12-20.7';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -570,7 +570,7 @@ function renderGomoku(s, myTurn) {
     parts.push(`<div class="gline" style="top:${cell / 2}px;left:${(k + 0.5) * cell - 0.5}px;height:${inner - cell}px;width:1px"></div>`);
   }
   [[3, 3], [3, 11], [7, 7], [11, 3], [11, 11]].forEach(([r, c]) => parts.push(`<div class="gstar" style="left:${(c + 0.5) * cell}px;top:${(r + 0.5) * cell}px"></div>`));
-  const freshCells = s.cellRes && s.cellRes.length ? s.cellRes.map(x => x.cell) : (s.last ? s.last.cells : []);
+  const freshCells = s.cells ? [] : (s.last ? s.last.cells : []);
   const fresh = new Set(freshCells);
   const winLine = new Set(s.result && s.result.line ? s.result.line : []);
   const ssz = Math.round(cell * 0.88);
@@ -581,8 +581,8 @@ function renderGomoku(s, myTurn) {
   const msz = Math.round(cell * 0.92);
   const fsz = Math.max(10, Math.round(cell * 0.5));
   if (s.cells) s.cells.forEach((i, k) => {
-    if (k < s.idx) return;   // 已標完的格子已經有棋子
-    const cls = k === s.idx ? 'offer cur' : 'offer next';
+    // 3 格標完才公布：已標的格子只標「已標」，不顯示誰拿到
+    const cls = k < s.idx ? 'offer done' : k === s.idx ? 'offer cur' : 'offer next';
     parts.push(`<div class="gmark ${cls}" style="${at(i, msz)};font-size:${fsz}px">${k + 1}</div>`);
   });
   if (myTurn && s.phase === 'propose') ui.picks.forEach((i, k) => {
@@ -639,7 +639,7 @@ function renderGomoku(s, myTurn) {
       ctl.push(`<div style="width:100%;text-align:center">${[0, 1].map(col => `<span class="flag ${s.commits[col] ? 'done' : ''}">${COLOR_NAMES[col]} ${esc(nameOf(G.sideOfColor(s, col)))}：${s.commits[col] ? '已出價' : '思考中'}</span>`).join('')}</div>`);
     }
   } else if (s.phase === 'reveal') {
-    text = `第 ${s.idx + 1}/3 格：公開出價中…`;
+    text = `第 ${s.idx + 1}/3 格：確認出價中…`;
     autoReveal(s, myColor);
   }
   if (s.phase === 'over' && ui.viewBoard) ctl.push('<button class="btn primary" data-ui="showres">看結果</button>');
@@ -648,8 +648,8 @@ function renderGomoku(s, myTurn) {
   const range = $('bidRange');
   if (range) range.addEventListener('input', () => { ui.bid = Number(range.value); $('bidNum').textContent = ui.bid; });
 
-  // 本回合已標的格子（進行中）或上一回合
-  // 出價不公開：只顯示這格誰拿到；玩家可以看到自己出了多少（不顯示同價、對方超時等會洩漏出價的資訊）
+  // 本回合進行中：只列已標的格子與自己的出價（3 格標完才公布誰拿到）
+  // 出價不公開：結果只顯示這格誰拿到；玩家可以看到自己出了多少（不顯示同價、對方超時等會洩漏出價的資訊）
   const myBidNote = x => {
     if (myColor < 0) return '';
     if (x.auto && x.auto[myColor]) return '　<small>你超時，自動出 1</small>';
@@ -658,7 +658,8 @@ function renderGomoku(s, myTurn) {
   const winLabel = x => (myColor < 0 ? `${COLOR_NAMES[x.win]}得` : x.win === myColor ? '<b>你拿到</b>' : '對方拿到');
   const cellLine = (x, k) => `${CIRCLED[k]} ${winLabel(x)}${myBidNote(x)}`;
   if (s.cellRes && s.cellRes.length) {
-    setHTML($('lastInfo'), `<span class="reveal">第 ${s.round} 回合<br>${s.cellRes.map(cellLine).join('<br>')}</span>`);
+    const doneLine = (x, k) => `${CIRCLED[k]} 已標${myBidNote(x)}`;
+    setHTML($('lastInfo'), `<span>第 ${s.round} 回合・3 格標完才公布結果<br>${s.cellRes.map(doneLine).join('<br>')}</span>`);
   } else if (s.last) {
     setHTML($('lastInfo'), `<span class="reveal">第 ${s.last.round} 回合結果<br>${s.last.res.map(cellLine).join('<br>')}</span>`);
   } else setHTML($('lastInfo'), '');
