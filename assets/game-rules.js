@@ -267,7 +267,7 @@ const Wall = (() => {
    押注五子
    - 15×15（下在線的交叉點），board[i] = -1 空 / 0 黑 / 1 白
    - colorOf[side]：side 執的顏色；黑先出題，之後每回合輪流
-   - 出題：出題者依序點選連續斜線（↘ 或 ↗）上的 3 個空格，點的順序 = 標的順序
+   - 出題：出題者依序點選一條線上連續的 3 個空交叉點（橫、直、斜都可以），點的順序 = 標的順序
    - 逐格暗標：一格一格標，雙方同時秘密出價，高者在該格放自己的棋子；同價 → 非出題者（後手）得
    - 點數：3 格共用本回合持有點數；每格至少 1，且要替後面還沒標的格子各留 1
            3 格標完後：雙方剩下的點數 floor(/2) 留下回合，下回合 +10；開局 10
@@ -281,28 +281,36 @@ const Gomoku = (() => {
   const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
   const inB = (r, c) => r >= 0 && r < N && c >= 0 && c < N;
 
-  // 以 (r,c) 為中心的斜三：dir 'dr' = ↘、'ur' = ↗
-  function triple(r, c, dir) {
-    const d = dir === 'dr' ? [1, 1] : [-1, 1];
-    const cells = [[r - d[0], c - d[1]], [r, c], [r + d[0], c + d[1]]];
+  // 一條線上連續 3 格：從 (r,c) 往 DIRS[d] 方向排 3 格（出界回傳 null）
+  function line3(r, c, d) {
+    const [dr, dc] = DIRS[d];
+    const cells = [0, 1, 2].map(k => [r + dr * k, c + dc * k]);
     if (!cells.every(([a, b]) => inB(a, b))) return null;
     return cells.map(([a, b]) => a * N + b);
   }
   function tripleOk(board, cells) {
     return !!cells && cells.every(i => board[i] === -1);
   }
-  // 任意順序的 3 格是否為連續斜線
-  function isDiagTriple(cells) {
+  // 所有可以出題的 3 格（3 格都空）
+  function allTriples(board) {
+    const out = [];
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      for (let d = 0; d < DIRS.length; d++) { const t = line3(r, c, d); if (tripleOk(board, t)) out.push(t); }
+    }
+    return out;
+  }
+  // 任意順序的 3 格是否為同一條線（橫、直、斜）上的連續 3 格
+  function isLineTriple(cells) {
     if (!Array.isArray(cells) || cells.length !== 3 || new Set(cells).size !== 3) return false;
     if (!cells.every(i => Number.isInteger(i) && i >= 0 && i < N * N)) return false;
-    const pts = cells.map(i => [Math.floor(i / N), i % N]).sort((a, b) => a[0] - b[0]);
+    const pts = cells.slice().sort((a, b) => a - b).map(i => [Math.floor(i / N), i % N]);
     const d1 = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]];
     const d2 = [pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]];
-    return d1[0] === 1 && d2[0] === 1 && Math.abs(d1[1]) === 1 && d1[1] === d2[1];
+    return d1[0] === d2[0] && d1[1] === d2[1] && DIRS.some(([a, b]) => a === d1[0] && b === d1[1]);
   }
   function anyTriple(board) {
-    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
-      if (tripleOk(board, triple(r, c, 'dr')) || tripleOk(board, triple(r, c, 'ur'))) return true;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      for (let d = 0; d < DIRS.length; d++) if (tripleOk(board, line3(r, c, d))) return true;
     }
     return false;
   }
@@ -397,7 +405,7 @@ const Gomoku = (() => {
       if (s.phase !== 'propose') throw new Error('現在不是出題時間');
       if (color !== s.proposer) throw new Error('這回合不是你出題');
       const cells = (a.cells || []).map(Number);
-      if (!isDiagTriple(cells) || !tripleOk(s.board, cells)) throw new Error('要選連續斜線上的 3 個空格');
+      if (!isLineTriple(cells) || !tripleOk(s.board, cells)) throw new Error('要選同一條線上連續的 3 個空格');
       s.cells = cells; s.idx = 0; s.spent = [0, 0]; s.cellRes = [];
       s.phase = 'bid';
       s.commits = [null, null]; s.bids = [null, null];
@@ -426,10 +434,7 @@ const Gomoku = (() => {
   }
 
   function randomTriple(board) {
-    const opts = [];
-    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
-      for (const dir of ['dr', 'ur']) { const t = triple(r, c, dir); if (tripleOk(board, t)) opts.push(t); }
-    }
+    const opts = allTriples(board);
     if (!opts.length) return null;
     const t = opts[rand(opts.length)];
     return rand(2) ? t : t.slice().reverse();
@@ -460,11 +465,11 @@ const Gomoku = (() => {
     return s;
   }
 
-  return { N, START, INCOME, CELLS, init, apply, timeout, triple, tripleOk, isDiagTriple, anyTriple, exactFive, sideOfColor, maxBid, randomTriple };
+  return { N, START, INCOME, CELLS, init, apply, timeout, line3, tripleOk, allTriples, isLineTriple, anyTriple, exactFive, sideOfColor, maxBid, randomTriple };
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.4';
+const VERSION = '2026-12-20.5';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;

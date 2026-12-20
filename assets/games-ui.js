@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.4';
+const UI_VERSION = '2026-12-20.5';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -258,7 +258,10 @@ function renderPlayers(s) {
       const col = s.colorOf[side];
       icon = `<span class="stone-ic ${col === 0 ? 'b' : 'w'}"></span>`;
       meta = `${COLOR_NAMES[col]}棋`;
-      big = `${s.pts[col] - (s.spent ? s.spent[col] : 0)}<small style="font-size:11px">點</small>`;
+      // 點數只給自己看；對方（與觀戰者）一律看不到
+      big = side === me.side
+        ? `${s.pts[col] - (s.spent ? s.spent[col] : 0)}<small style="font-size:11px">點</small>`
+        : '<small style="font-size:13px;color:var(--coffee-light)">？點</small>';
       if (s.phase !== 'over' && s.proposer === col) tag = '<span class="ptag">出題</span>';
     }
     const who = !p ? '等待加入' : esc(p.name) + (me.side === side ? '<small style="font-size:11px;font-weight:400">（你）</small>' : '');
@@ -304,7 +307,7 @@ function renderResult(s) {
   if (s.game === 'wall') {
     detail = `${esc(nameOf(0))}　${s.result.pts[0]} 格<br>${esc(nameOf(1))}　${s.result.pts[1]} 格`;
   } else if (winSide === -1) {
-    detail = s.result.both ? '雙方在同一回合都剛好連成五顆' : '棋盤上已經找不到可以出題的斜線 3 格';
+    detail = s.result.both ? '雙方在同一回合都剛好連成五顆' : '棋盤上已經找不到可以出題的連續 3 格';
   } else {
     detail = `${esc(nameOf(winSide))}（${COLOR_NAMES[s.result.winner]}）剛好連成五顆<br>第 ${s.history.length ? s.history[s.history.length - 1].round : 1} 回合分出勝負`;
   }
@@ -508,15 +511,9 @@ async function verifyReveal(state, side, action) {
   return calc === h ? { t: 'reveal', bid: action.bid } : { t: 'reveal', bid: 1, bad: true };
 }
 
-// 已點選的格子（依順序）是否還能湊成一組「連續斜線 3 空格」
+// 已點選的格子是否還能湊成一組「同一條線上連續 3 個空格」（橫、直、斜）
 function picksFeasible(board, picks) {
-  for (let r = 1; r < 14; r++) for (let c = 1; c < 14; c++) {
-    for (const dir of ['dr', 'ur']) {
-      const t = G.triple(r, c, dir);
-      if (G.tripleOk(board, t) && picks.every(i => t.includes(i))) return true;
-    }
-  }
-  return false;
+  return G.allTriples(board).some(t => picks.every(i => t.includes(i)));
 }
 
 const CIRCLED = ['①', '②', '③'];
@@ -580,10 +577,10 @@ function renderGomoku(s, myTurn) {
   else if (doc.paused) text = '對方離線中，連線恢復後繼續';
   else if (s.phase === 'propose') {
     text = myTurn
-      ? `依序點斜線上連續的 3 個交叉點（${ui.picks.length}/3），點的順序就是標的順序`
+      ? `依序點一條線上連續的 3 個交叉點（橫直斜都可以，${ui.picks.length}/3），點的順序就是標的順序`
       : `第 ${s.round} 回合：等待 ${proposerName}（${COLOR_NAMES[s.proposer]}）出題…`;
     if (myTurn) {
-      const ready = ui.picks.length === 3 && G.isDiagTriple(ui.picks) && G.tripleOk(s.board, ui.picks);
+      const ready = ui.picks.length === 3 && G.isLineTriple(ui.picks) && G.tripleOk(s.board, ui.picks);
       ctl.push(`<button class="btn primary" data-ui="propose" ${ready ? '' : 'disabled'}>確定出題</button>`);
       if (ui.picks.length) ctl.push('<button class="btn ghost" data-ui="repick">重選</button>');
     }
@@ -625,10 +622,14 @@ function renderGomoku(s, myTurn) {
   if (range) range.addEventListener('input', () => { ui.bid = Number(range.value); $('bidNum').textContent = ui.bid; });
 
   // 本回合已標的格子（進行中）或上一回合
-  const cellLine = (x, k) => {
-    const auto = col => (x.auto && x.auto[col] ? '（超時）' : '');
-    return `${CIRCLED[k]} 黑 <b>${x.bids[0]}</b>${auto(0)} ／ 白 <b>${x.bids[1]}</b>${auto(1)} → ${COLOR_NAMES[x.win]}${x.tie ? '（同價）' : ''}`;
+  // 出價不公開：只顯示這格誰拿到；玩家可以看到自己出了多少（不顯示同價、對方超時等會洩漏出價的資訊）
+  const myBidNote = x => {
+    if (myColor < 0) return '';
+    if (x.auto && x.auto[myColor]) return '　<small>你超時，自動出 1</small>';
+    return `　<small>你出 ${x.bids[myColor]}</small>`;
   };
+  const winLabel = x => (myColor < 0 ? `${COLOR_NAMES[x.win]}得` : x.win === myColor ? '<b>你拿到</b>' : '對方拿到');
+  const cellLine = (x, k) => `${CIRCLED[k]} ${winLabel(x)}${myBidNote(x)}`;
   if (s.cellRes && s.cellRes.length) {
     setHTML($('lastInfo'), `<span class="reveal">第 ${s.round} 回合<br>${s.cellRes.map(cellLine).join('<br>')}</span>`);
   } else if (s.last) {
@@ -637,7 +638,7 @@ function renderGomoku(s, myTurn) {
   const hb = $('historyBox');
   hb.hidden = !s.history.length;
   $('historyList').innerHTML = s.history.map(h =>
-    `<li>${COLOR_NAMES[h.proposer]}出題（持有 黑 ${h.hold[0]}／白 ${h.hold[1]}）｜${h.res.map((x, k) => `${CIRCLED[k]} ${x.bids[0]}:${x.bids[1]}→${COLOR_NAMES[x.win]}`).join('　')}</li>`).join('');
+    `<li>${COLOR_NAMES[h.proposer]}出題｜${h.res.map((x, k) => `${CIRCLED[k]} ${winLabel(x)}${myColor >= 0 ? `（你出 ${x.bids[myColor]}）` : ''}`).join('　')}</li>`).join('');
 }
 
 function autoReveal(s, myColor) {
@@ -677,7 +678,7 @@ function onGomokuTap(e) {
   if (s.board[i] !== -1) { toast('這個交叉點已經有棋子了'); return; }
   if (ui.picks.length >= 3) { toast('已經選好 3 格，要改請按「重選」或點掉其中一格'); return; }
   const next = ui.picks.concat(i);
-  if (!picksFeasible(s.board, next)) { toast('3 格要在同一條斜線上連續排列'); return; }
+  if (!picksFeasible(s.board, next)) { toast('3 格要在同一條線上連續排列（橫、直、斜）'); return; }
   ui.picks = next;
   render();
 }

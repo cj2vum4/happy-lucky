@@ -72,7 +72,7 @@
           <div class="gc-icon gc-gomoku" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="gc-body">
             <h3>押注五子</h3>
-            <p>15×15 · 輪流出斜線三格、逐格暗標搶下，剛好連成五顆獲勝</p>
+            <p>15×15 · 輪流出連續三格、逐格暗標搶下，剛好連成五顆獲勝</p>
           </div>
         </div>
         <div class="gc-actions">
@@ -195,14 +195,15 @@
         <li>15×15 條線，棋子下在線的交叉點上，黑白兩方。</li>
         <li>剛好連成 5 顆就贏，6 顆以上不算。</li>
         <li>每回合 3 格都標完才判定；雙方同時剛好連成 5 顆算平手。</li>
-        <li>棋盤上找不到可以出題的 3 格時，算平手。</li>
+        <li>棋盤上找不到可以出題的連續 3 格時，算平手。</li>
       </ul>
       <h4>每回合</h4>
       <ol>
-        <li><b>出題（30 秒）</b>：出題者依序點選連續斜線（↘ 或 ↗）上的 3 個空交叉點，點的順序就是標的順序。第一回合由黑出題，之後黑白輪流。</li>
+        <li><b>出題（30 秒）</b>：出題者依序點選一條線上連續的 3 個空交叉點（橫、直、斜都可以），點的順序就是標的順序。第一回合由黑出題，之後黑白輪流。</li>
         <li><b>逐格暗標（每格 30 秒）</b>：照順序一格一格標。雙方同時秘密出價，公開後出價高的人在這一格放自己的棋子。
           <ul>
             <li>出價相同時，由這回合沒出題的一方（後手）得到。</li>
+            <li>出價不公開：每格只會顯示誰拿到；你只看得到自己的出價和自己剩下的點數。</li>
             <li>3 格共用本回合的點數；每格至少出 1，而且要替後面還沒標的格子各留 1 點。</li>
           </ul>
         </li>
@@ -213,7 +214,7 @@
       <ul>
         <li>出題超時會隨機出題；出價超時這一格自動出 1。</li>
       </ul>
-      <p class="assume">※ 出價先送出加密後的數字，雙方都出價後才公開，誰都不能偷看。黑方在開房時用抽籤或指定決定；再來一局時交換。</p>
+      <p class="assume">※ 出價先送出加密後的數字，雙方都出價後才比大小，畫面上不會顯示對方的出價與點數。黑方在開房時用抽籤或指定決定；再來一局時交換。</p>
     </div>
     <div class="sheet-btns"><button type="button" class="btn primary" data-close>知道了</button></div>
   </div>
@@ -224,7 +225,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.4';
+window.GAME_BUILD = '2026-12-20.5';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();
