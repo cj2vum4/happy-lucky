@@ -55,8 +55,9 @@ const Wall = (() => {
   }
 
   // 某顆棋子的所有落點：
-  //   方形：上下左右直線走 1 或 2 格；圓形：斜走 1 格（像象棋的相，只在九宮格內）
-  //   圓形斜走 = 先上下再左右，或先左右再上下；任一條路線通就能走（經過的格子要空、路上沒牆）
+  //   方形：上下左右直線走 1 或 2 格
+  //   圓形：上下左右走 1 格，或走 L 型 2 格（先上下再左右／先左右再上下，落在斜對角）
+  //         L 型兩條路線任一條通就能走（經過的格子要空、路上沒牆）
   //   經過與落點的格子都要空；路上的牆擋住
   //   brk：路上剛好只有一道牆、且還有拆牆次數時，可以拆掉它穿過去（行動前拆）
   //        圓形兩條路線各剩一道牆時，會有兩個 brk 選項（同一落點，選要拆哪一道）
@@ -83,6 +84,12 @@ const Wall = (() => {
         }
       }
     } else {
+      for (const [dr, dc] of ORTHO) {
+        const r = p.r + dr, c = p.c + dc;
+        if (!inB(r, c) || occupied(s, r, c)) continue;
+        const ek = edgeKey(p.r, p.c, r, c);
+        push(r, c, s.walls[ek] ? [ek] : []);
+      }
       for (const [dr, dc] of DIAG) {
         const r = p.r + dr, c = p.c + dc;
         if (!inB(r, c) || occupied(s, r, c)) continue;
@@ -482,7 +489,7 @@ const Gomoku = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-20.7';
+const VERSION = '2026-12-20.8';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;

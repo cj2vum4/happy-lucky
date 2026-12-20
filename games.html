@@ -171,9 +171,9 @@
         <li><b>移動</b>：選自己一顆棋子移動。
           <ul>
             <li>方形：上下左右直線走 1 格或 2 格。</li>
-            <li>圓形：斜走 1 格（像象棋的相，只在周圍九宮格內斜走），走法是「先上下再左右」或「先左右再上下」。</li>
+            <li>圓形：上下左右走 1 格；或走 L 型 2 格（「先上下再左右」或「先左右再上下」，落在斜對角那格）。</li>
             <li>經過的格子和落點都要是空格，不能穿牆。</li>
-            <li>圓形的兩條路線只要有一條通就能走：路上沒有牆、而且中間經過的那一格沒有棋子。兩條都被擋住才走不了。</li>
+            <li>圓形走 L 型時，兩條路線只要有一條通就能走：路上沒有牆、而且中間經過的那一格沒有棋子。兩條都被擋住才走不了。</li>
           </ul>
         </li>
         <li><b>蓋牆</b>：在剛移動那顆棋子的四邊選一邊蓋牆。外框不能蓋；四邊都沒地方就免蓋。</li>
@@ -228,7 +228,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.7';
+window.GAME_BUILD = '2026-12-20.8';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();

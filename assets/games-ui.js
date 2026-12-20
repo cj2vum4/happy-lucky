@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.7';
+const UI_VERSION = '2026-12-20.8';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -444,7 +444,7 @@ function renderWall(s, myTurn) {
     else if (ui.pend) text = '要拆掉紅色閃爍的那道牆，穿過去嗎？（每場只能拆 1 次）';
     else if (ui.sel < 0) text = mustBreak
       ? '不拆牆就走不了：這回合一定要拆一道路上的牆穿過去'
-      : '選一顆棋子：方形直走 1～2 格、圓形斜走 1 格（先上下再左右，或先左右再上下）';
+      : '選一顆棋子：方形直走 1～2 格；圓形走 1 格，或 L 型走 2 格（先直再橫）';
     else text = selMoves.some(m => m.brk) ? '點亮點移動（紅點＝要先拆路上的一道牆）' : '點亮點移動';
   } else if (s.step === 'wall') text = '點綠色位置蓋一道牆';
   hint.textContent = text;
