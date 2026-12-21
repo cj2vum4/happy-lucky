@@ -5,7 +5,7 @@ self.onmessage = e => {
   const { id, game, state, side, level } = e.data || {};
   try {
     const res = self.HLGameAI[game].choose(state, side, { level });
-    self.postMessage({ id, actions: res.actions, info: res.info });
+    self.postMessage({ id, actions: res.actions, bid: res.bid, info: res.info });
   } catch (err) {
     self.postMessage({ id, error: String((err && err.message) || err) });
   }

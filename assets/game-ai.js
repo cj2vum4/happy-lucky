@@ -1,14 +1,14 @@
 /* ============================================================
    遊戲室電腦對手（純邏輯，不碰 DOM／網路；可在 node、Web Worker、頁面中執行）
-   - wall：圍牆地盤
-     choose(state, side, opts) → { actions: [...], info }
+   - wall：圍牆地盤、gomoku：押注五子（在檔案後半）
+   - wall.choose(state, side, opts) → { actions: [...], info }
        actions 依序交給 HLGameRules.wall.apply（擺放：[place]；移動階段：[move, wall?]）
      內部用快速的陣列表示法搜尋；走法產生與規則引擎一致（測試會逐一比對 movesFor）
    ============================================================ */
 (function (root) {
 'use strict';
 
-const VERSION = '2026-12-20.11';
+const VERSION = '2026-12-21.1';
 
 const WallAI = (() => {
   const N = 7, CELLS = N * N;
@@ -432,7 +432,349 @@ const WallAI = (() => {
   return { choose, LEVELS, _internal: { fromState, sideMoves, turns, evaluate, regionScore, pieceDist, edgeName, edgeFromName, N } };
 })();
 
-const api = { VERSION, wall: WallAI };
+/* ============================================================
+   押注五子
+   choose(state, side, opts) → { actions, bid?, info }
+     出題：[{ t:'propose', cells }]
+     出價：[{ t:'commit', h }]，bid = 要公開的出價（呼叫端在公開階段送 { t:'reveal', bid }）
+   公平：一律先用 viewFor() 拿掉對方的出價、點數與本回合還沒公布的結果，電腦只看得到人類看得到的資訊
+   ============================================================ */
+const GomokuAI = (() => {
+  const Rules = () => (typeof module !== 'undefined' && module.exports ? require('./game-rules.js') : root.HLGameRules).gomoku;
+  const N = 15, CELLS = 3, START = 10, INCOME = 10;
+  const WIN = 100000;
+  // 連線分數：一個 5 格窗裡只有自己的子（沒有對方的子）時，依子數給分
+  const T = [0, 1, 6, 32, 180];
+
+  // 所有 5 格窗（橫、直、兩斜）與每格屬於哪些窗
+  const WINDOWS = [];
+  const CELL_WIN = Array.from({ length: N * N }, () => []);
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const er = r + dr * 4, ec = c + dc * 4;
+      if (er < 0 || er >= N || ec < 0 || ec >= N) continue;
+      const w = [0, 1, 2, 3, 4].map(k => (r + dr * k) * N + (c + dc * k));
+      const id = WINDOWS.length;
+      WINDOWS.push(w);
+      w.forEach(i => CELL_WIN[i].push(id));
+    }
+  }
+  function winScore(board, w, me) {
+    let m = 0, o = 0;
+    for (let k = 0; k < 5; k++) { const v = board[w[k]]; if (v === me) m++; else if (v >= 0) o++; }
+    if (m && !o) return T[Math.min(m, 4)];
+    if (o && !m) return -T[Math.min(o, 4)];
+    return 0;
+  }
+
+  /* ---------- 電腦看得到的資訊 ---------- */
+  function viewFor(s, color) {
+    const opp = 1 - color;
+    const hide = res => res.map(x => ({ cell: x.cell, win: x.win, myBid: x.bids[color] }));
+    return {
+      board: s.board.slice(), round: s.round, proposer: s.proposer, phase: s.phase,
+      cells: s.cells ? s.cells.slice() : null, idx: s.idx,
+      myPts: s.pts[color], mySpent: s.spent ? s.spent[color] : 0,
+      // 本回合已標的格子：只知道自己出多少，不知道誰拿到
+      myBidsThisRound: (s.cellRes || []).map(x => x.bids[color]),
+      history: (s.history || []).map(h => ({ proposer: h.proposer, cells: h.cells.slice(), res: hide(h.res) })),
+      color, opp
+    };
+  }
+
+  // 由公開結果推算對方點數的範圍（每回合：誰拿到哪格＋自己出多少 → 對方至少／至多出多少）
+  function oppRange(v) {
+    let lo = START, hi = START;
+    for (const h of v.history) {
+      let minSpent = 0, maxSpent = 0;
+      const oppProposer = h.proposer === v.opp;
+      h.res.forEach((x, k) => {
+        const later = CELLS - 1 - k;
+        if (x.win === v.opp) {
+          minSpent += oppProposer ? x.myBid + 1 : x.myBid;
+          maxSpent += Math.max(x.myBid, hi - later);
+        } else {
+          minSpent += 1;
+          maxSpent += Math.max(1, oppProposer ? x.myBid : x.myBid - 1);
+        }
+      });
+      maxSpent = Math.min(maxSpent, hi);
+      const nlo = Math.floor(Math.max(0, lo - maxSpent) / 2) + INCOME;
+      const nhi = Math.floor(Math.max(0, hi - Math.min(minSpent, hi)) / 2) + INCOME;
+      lo = Math.min(nlo, nhi); hi = Math.max(nlo, nhi);
+    }
+    return { lo, hi };
+  }
+
+  /* ---------- 盤面評估 ---------- */
+  function evalBoard(board, me) {
+    let sc = 0;
+    for (let i = 0; i < WINDOWS.length; i++) sc += winScore(board, WINDOWS[i], me);
+    return sc;
+  }
+  // 拿到就剛好五連的空格（「贏點」）
+  function winCells(board, color) {
+    const G = Rules();
+    const out = [];
+    const seen = new Set();
+    for (const w of WINDOWS) {
+      let m = 0, e = -1, other = false;
+      for (let k = 0; k < 5; k++) { const v = board[w[k]]; if (v === color) m++; else if (v < 0) e = w[k]; else other = true; }
+      if (other || m !== 4 || e < 0 || seen.has(e)) continue;
+      seen.add(e);
+      board[e] = color;
+      if (G.exactFive(board, color, [e])) out.push(e);
+      board[e] = -1;
+    }
+    return out;
+  }
+  // 3 格各由誰拿到（outcome 第 k 位 = 1 表示我拿到）→ 對我的價值
+  function outcomeValues(board, cells, me, base) {
+    const G = Rules();
+    const opp = 1 - me;
+    const touched = new Set();
+    cells.forEach(c => CELL_WIN[c].forEach(id => touched.add(id)));
+    const ids = [...touched];
+    let before = 0;
+    for (const id of ids) before += winScore(board, WINDOWS[id], me);
+    const vals = new Array(8);
+    for (let o = 0; o < 8; o++) {
+      cells.forEach((c, k) => { board[c] = (o >> k) & 1 ? me : opp; });
+      const f1 = G.exactFive(board, me, cells), f2 = G.exactFive(board, opp, cells);
+      if (f1 && f2) vals[o] = 0;
+      else if (f1) vals[o] = WIN;
+      else if (f2) vals[o] = -WIN;
+      else {
+        let after = 0;
+        for (const id of ids) after += winScore(board, WINDOWS[id], me);
+        vals[o] = base + after - before;
+      }
+    }
+    cells.forEach(c => { board[c] = -1; });
+    return vals;
+  }
+  // 每格的勝率 p[k] → 期望值，與「這格我拿 vs 對方拿」的差（stake）
+  function expected(vals, p) {
+    let ev = 0;
+    const stake = [0, 0, 0];
+    for (let o = 0; o < 8; o++) {
+      let pr = 1;
+      for (let k = 0; k < 3; k++) pr *= (o >> k) & 1 ? p[k] : 1 - p[k];
+      ev += pr * vals[o];
+    }
+    for (let k = 0; k < 3; k++) {
+      let st = 0;
+      for (let o = 0; o < 8; o++) {
+        if (!((o >> k) & 1)) continue;
+        let pr = 1;
+        for (let j = 0; j < 3; j++) if (j !== k) pr *= (o >> j) & 1 ? p[j] : 1 - p[j];
+        st += pr * (vals[o] - vals[o & ~(1 << k)]);
+      }
+      stake[k] = Math.max(0, st);
+    }
+    return { ev, stake };
+  }
+
+  // 依 stake 分配這回合的點數（保留 SAVE 的權重給「留到下回合」）
+  const SAVE = 40;   // 預設（也用來模擬對方）
+  function plan(stake, budget, fromIdx, save = SAVE) {
+    const rest = stake.slice(fromIdx);
+    const tot = rest.reduce((a, b) => a + b, 0) + save;
+    const cells = CELLS - fromIdx;
+    const spendable = Math.max(cells, budget);
+    return stake.map((st, k) => (k < fromIdx ? 0 : Math.max(1, (spendable - cells) * st / tot + 1)));
+  }
+  const winProb = (mine, theirs, iWinTies) => 1 / (1 + Math.exp(-((mine - theirs) + (iWinTies ? 0.5 : -0.5)) / 1.6));
+
+  // 一組 3 格（與目前的資訊）→ 我的 stake、勝率估計、期望值
+  function analyse(v, cells, opts) {
+    const board = v.board;
+    const me = v.color;
+    const base = opts.base;
+    const vals = outcomeValues(board, cells, me, base);
+    const iWinTies = v.proposer !== me;          // 同價由非出題者得
+    const myBudget = opts.myBudget, oppBudget = opts.oppBudget, save = opts.save;
+    const fromIdx = opts.fromIdx || 0;
+    let p = opts.p0 ? opts.p0.slice() : [0.5, 0.5, 0.5];
+    let res = expected(vals, p);
+    for (let it = 0; it < 3; it++) {
+      const mine = plan(res.stake, myBudget, fromIdx, save);
+      // 對方：同樣的 stake（零和）、用估計的點數分配
+      const theirs = plan(res.stake, oppBudget, fromIdx);
+      for (let k = fromIdx; k < 3; k++) p[k] = winProb(mine[k], theirs[k], iWinTies);
+      res = expected(vals, p);
+    }
+    return { vals, p, ev: res.ev, stake: res.stake };
+  }
+
+  function nearStones(board) {
+    const near = new Uint8Array(N * N);
+    let any = false;
+    for (let i = 0; i < N * N; i++) {
+      if (board[i] < 0) continue;
+      any = true;
+      const r = Math.floor(i / N), c = i % N;
+      for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+        const rr = r + dr, cc = c + dc;
+        if (rr >= 0 && rr < N && cc >= 0 && cc < N) near[rr * N + cc] = 1;
+      }
+    }
+    if (!any) for (let r = 5; r <= 9; r++) for (let c = 5; c <= 9; c++) near[r * N + c] = 1;
+    return near;
+  }
+
+  const LEVELS = {
+    easy: { level: 'easy', topK: 10, noise: 0.6, temp: 6, tactics: false, save: 40 },
+    normal: { level: 'normal', topK: 3, noise: 0.3, temp: 1.5, tactics: true, frugal: 1, save: 40 },
+    hard: { level: 'hard', topK: 1, noise: 0.15, temp: 0, tactics: true, frugal: 1, save: 150 }
+  };
+  function gauss(rnd) { return Math.sqrt(-2 * Math.log(rnd() || 1e-9)) * Math.cos(2 * Math.PI * rnd()); }
+
+  function budgets(v) {
+    const range = oppRange(v);
+    const myBudget = v.myPts - v.mySpent;
+    const oppHold = (range.lo + range.hi) / 2;
+    // 對方在第 k 格最多能出多少（本回合前面每格至少花了 1、後面每格要留 1）
+    const oppMaxAt = k => range.hi - k - (CELLS - 1 - k);
+    return { myBudget, oppBudget: oppHold, range, oppMaxAt };
+  }
+  // 我在第 k 格最多能出多少（假設前面的格子照 spentBefore 花掉）
+  const myMaxAt = (v, k, spentBefore) => v.myPts - spentBefore - (CELLS - 1 - k);
+
+  // 戰術出題（很強／普通）：
+  //   1) 有贏點、而且我在那格出得比對方「最多可能的點數」還多 → 必勝
+  //   2) 同一組 3 格裡有 2 個以上贏點 → 對方得兩格都擋
+  //   出題的組合不碰對方的贏點（同價由對方得）
+  function tacticalPropose(v, cfg, rnd) {
+    const G = Rules();
+    const mine = new Set(winCells(v.board, v.color));
+    if (!mine.size) return null;
+    const theirs = new Set(winCells(v.board, v.opp));
+    const { oppMaxAt } = budgets(v);
+    let best = null;
+    for (const t of G.allTriples(v.board)) {
+      const wins = t.filter(i => mine.has(i));
+      if (!wins.length || t.some(i => theirs.has(i))) continue;
+      // 贏點排第一格：我最多 pts-2，對方最多 hi-2
+      const others = t.filter(i => !mine.has(i));
+      const order = wins.concat(others);
+      const sure = myMaxAt(v, 0, 0) > oppMaxAt(0);
+      const score = (sure ? 100 : 0) + wins.length * 10 + rnd();
+      if (!best || score > best.score) best = { order, score, sure, wins: wins.length };
+    }
+    if (!best) return null;
+    if (!best.sure && best.wins < 2 && cfg.level !== 'hard') return null;
+    if (!best.sure && best.wins < 2) {
+      // 只有一個贏點、又不保證：點數夠多（≥ 對方最多 −1）才硬上，不然先存點數
+      if (myMaxAt(v, 0, 0) < oppMaxAt(0) - 1) return null;
+    }
+    return { actions: [{ t: 'propose', cells: best.order }], info: { tactic: best.sure ? 'sure-win' : best.wins >= 2 ? 'double' : 'push' } };
+  }
+
+  function choosePropose(v, cfg, rnd) {
+    const G = Rules();
+    if (cfg.tactics) { const tp = tacticalPropose(v, cfg, rnd); if (tp) return tp; }
+    const near = nearStones(v.board);
+    const base = evalBoard(v.board, v.color);
+    const { myBudget, oppBudget } = budgets(v);
+    const cand = [];
+    for (const t of G.allTriples(v.board)) {
+      if (!t.some(i => near[i])) continue;
+      const a = analyse(v, t, { base, myBudget, oppBudget, save: cfg.save });
+      cand.push({ t, ev: a.ev, stake: a.stake });
+    }
+    if (!cand.length) {
+      const t = G.randomTriple(v.board);
+      return t ? { actions: [{ t: 'propose', cells: t }], info: {} } : { actions: [], info: {} };
+    }
+    cand.sort((a, b) => b.ev - a.ev);
+    let pick = cand[0];
+    if (cfg.topK > 1) {
+      const pool = cand.slice(0, cfg.topK).filter(x => x.ev > -WIN / 2 || x === cand[0]);
+      const top = pool[0].ev;
+      const w = pool.map(x => Math.exp(-(top - x.ev) / (cfg.temp * 20)));
+      let r = rnd() * w.reduce((a, b) => a + b, 0);
+      for (let j = 0; j < pool.length; j++) { r -= w[j]; if (r <= 0) { pick = pool[j]; break; } }
+    } else {
+      const ties = cand.filter(x => x.ev >= cand[0].ev - 1e-6);
+      pick = ties[Math.floor(rnd() * ties.length)];
+    }
+    // 標的順序：我最想要的格子先標
+    const order = [0, 1, 2].sort((a, b) => pick.stake[b] - pick.stake[a] || rnd() - 0.5);
+    return { actions: [{ t: 'propose', cells: order.map(k => pick.t[k]) }], info: { ev: Math.round(pick.ev) } };
+  }
+
+  function chooseBid(v, cfg, rnd) {
+    const G = Rules();
+    const idx = v.idx;
+    const base = evalBoard(v.board, v.color);
+    const { myBudget, oppBudget } = budgets(v);
+    const myHold = v.myPts;
+    const max = myHold - v.mySpent - (CELLS - 1 - idx);
+    // 已標的格子：用「我出多少 vs 對方大概出多少」估計我拿到的機率
+    const p0 = [0.5, 0.5, 0.5];
+    const a0 = analyse(v, v.cells, { base, myBudget: myHold, oppBudget, fromIdx: 0 });
+    const theirPlan = plan(a0.stake, oppBudget, 0);
+    for (let k = 0; k < idx; k++) p0[k] = winProb(v.myBidsThisRound[k], theirPlan[k], v.proposer !== v.color);
+    const a = analyse(v, v.cells, { base, myBudget, oppBudget: Math.max(CELLS - idx, oppBudget - theirPlan.slice(0, idx).reduce((x, y) => x + y, 0)), fromIdx: idx, p0, save: cfg.save });
+    const want = plan(a.stake, myBudget, idx, cfg.save)[idx];
+    let bid = want * Math.exp(gauss(rnd) * cfg.noise);
+    // 關鍵格（拿到就贏／不拿就輸）：全力
+    if (a.stake[idx] >= WIN / 3) bid = max;
+    let tactic = '';
+    if (cfg.tactics) {
+      const cell = v.cells[idx];
+      const iAmProposer = v.proposer === v.color;
+      const oppMax = budgets(v).oppMaxAt(idx);
+      const myWin = winCells(v.board, v.color).includes(cell);
+      const oppWin = winCells(v.board, v.opp).includes(cell);
+      const winsLeft = v.cells.slice(idx).filter(c => winCells(v.board, v.color).includes(c)).length;
+      if (oppWin) { bid = max; tactic = 'block'; }
+      else if (myWin) {
+        // 保證拿下：出到「對方最多可能出的」再多一點（非出題者同價就贏）
+        const need = iAmProposer ? oppMax + 1 : oppMax;
+        if (max >= need) { bid = Math.max(1, need); tactic = 'sure'; }
+        else if (winsLeft >= 2) {
+          // 兩個贏點：隨機分配，讓對方猜不到要擋哪一格
+          const share = 0.35 + rnd() * 0.3;
+          bid = idx === v.cells.findIndex(c => winCells(v.board, v.color).includes(c)) ? Math.round(max * share) : max;
+          tactic = 'split';
+        } else { bid = max; tactic = 'push'; }
+      } else if (a.stake[idx] < WIN / 3) {
+        // 普通格子：省著用，把點數留給關鍵時刻（存到比對方多就能保證拿下贏點）
+        const frugal = cfg.frugal;
+        bid = Math.min(bid, Math.max(1, want * frugal * Math.exp(gauss(rnd) * cfg.noise)));
+      }
+    }
+    bid = Math.max(1, Math.min(max, Math.round(bid)));
+    return { bid, info: { stake: Math.round(a.stake[idx]), want: Math.round(want * 10) / 10, tactic } };
+  }
+
+  function choose(s, side, opts = {}) {
+    const level = LEVELS[opts.level] ? opts.level : 'hard';
+    const cfg = LEVELS[level];
+    const rnd = opts.rnd || Math.random;
+    if (s.phase === 'over') return { actions: [], info: {} };
+    const color = s.colorOf[side];
+    const v = viewFor(s, color);
+    if (s.phase === 'propose') {
+      if (s.proposer !== color) return { actions: [], info: {} };
+      return choosePropose(v, cfg, rnd);
+    }
+    if (s.phase === 'bid') {
+      if (s.commits[color]) return { actions: [], info: {} };
+      const r = chooseBid(v, cfg, rnd);
+      const h = 'cpu' + Math.floor(rnd() * 1e16).toString(36).padStart(14, '0');
+      return { actions: [{ t: 'commit', h }], bid: r.bid, info: r.info };
+    }
+    return { actions: [], info: {} };
+  }
+
+  function tune(o) { if (o.T) o.T.forEach((x, k) => { T[k] = x; }); Object.assign(LEVELS.hard, o.hard || {}); }
+  return { choose, LEVELS, tune, _internal: { viewFor, oppRange, evalBoard, winCells, outcomeValues, analyse, plan } };
+})();
+
+const api = { VERSION, wall: WallAI, gomoku: GomokuAI };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.HLGameAI = api;
 })(typeof self !== 'undefined' ? self : this);

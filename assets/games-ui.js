@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-20.11';
+const UI_VERSION = '2026-12-21.1';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -103,6 +103,7 @@ function initLobby() {
   document.querySelectorAll('[data-ai]').forEach(btn => btn.addEventListener('click', () => {
     aiGame = btn.dataset.ai;
     $('aiTitle').textContent = `跟電腦玩・${GAME_NAMES[aiGame]}`;
+    $('aiFirstLabel').textContent = aiGame === 'wall' ? '誰先手（先擺放、先移動）' : '誰執黑（第一回合出題）';
     paintLevel();
     $('aiSheet').hidden = false;
   }));
@@ -121,7 +122,7 @@ function initLobby() {
   $('aiGo').addEventListener('click', () => {
     $('aiSheet').hidden = true;
     const meFirst = aiFirst === 'rand' ? Math.random() < 0.5 : aiFirst === 'me';
-    enterLocal(aiGame, { first: meFirst ? 0 : 1 }, aiLevel(), null);
+    enterLocal(aiGame, aiGame === 'wall' ? { first: meFirst ? 0 : 1 } : { blackSide: meFirst ? 0 : 1 }, aiLevel(), null);
   });
 
   // 規則
@@ -150,7 +151,7 @@ function initLobby() {
     };
   } else {
     // 跟電腦玩到一半（重新整理或關掉頁面）
-    const saved = loadLocal('wall');
+    const saved = loadLocal('wall') || loadLocal('gomoku');
     if (saved) {
       $('resumeCard').hidden = false;
       $('resumeText').textContent = `上次跟電腦（${AI_LEVEL_NAMES[saved.level] || ''}）玩「${GAME_NAMES[saved.game]}」還沒下完`;
@@ -263,6 +264,10 @@ function connectLocal(opts) {
   function aiTurn(s) {
     if (s.phase === 'over') return false;
     if (s.game === 'wall') return (s.phase === 'place' ? W.placeSlot(s)[0] : s.turn) === AI_SIDE;
+    const col = s.colorOf[AI_SIDE];
+    if (s.phase === 'propose') return s.proposer === col;
+    if (s.phase === 'bid') return !s.commits[col];
+    if (s.phase === 'reveal') return s.bids[col] == null;
     return false;
   }
   function getWorker() {
@@ -278,6 +283,17 @@ function connectLocal(opts) {
   function maybeThink(force) {
     const s = d.state;
     if (closed || !aiTurn(s) || (d.thinking && !force)) return;
+    if (g === 'gomoku' && s.phase === 'reveal') {
+      // 公開電腦先前決定的出價（雙方都已暗標送出）
+      later(() => {
+        const st = d.state;
+        if (st.phase !== 'reveal' || st.bids[st.colorOf[AI_SIDE]] != null) return;
+        const b = d.aiBid && d.aiBid.round === st.round && d.aiBid.idx === st.idx ? d.aiBid.bid : 1;
+        try { setState(engine.apply(st, AI_SIDE, { t: 'reveal', bid: b }, Date.now())); } catch (err) { opts.onError('電腦出錯了：' + err.message); }
+        maybeThink();
+      }, 250);
+      return;
+    }
     d.thinking = true;
     emit();
     const id = ++reqId;
@@ -286,14 +302,21 @@ function connectLocal(opts) {
     const msg = { id, game: g, state: s, side: AI_SIDE, level };
     if (w) w.postMessage(msg);
     else later(() => {          // 沒有 Worker（很舊的瀏覽器）：直接在畫面執行緒算
-      try { const r = window.HLGameAI[g].choose(s, AI_SIDE, { level }); onAnswer({ id, actions: r.actions, info: r.info }); }
+      try { const r = window.HLGameAI[g].choose(s, AI_SIDE, { level }); onAnswer({ id, actions: r.actions, bid: r.bid, info: r.info }); }
       catch (err) { onAnswer({ id, error: err.message }); }
     }, 30);
   }
   function onAnswer(res) {
-    if (closed || !pending || res.id !== pending.id || d.seq !== pending.seq) return;
+    if (closed || !pending || res.id !== pending.id) return;
+    if (d.seq !== pending.seq) {
+      // 想的時候局面變了（例如押注五子玩家先出價）：重想一次
+      pending = null; d.thinking = false;
+      maybeThink();
+      return;
+    }
     const started = pending.started;
     pending = null;
+    if (res.bid != null) d.aiBid = { round: d.state.round, idx: d.state.idx, bid: res.bid };
     if (res.error || !res.actions || !res.actions.length) {
       d.thinking = false; emit();
       opts.onError('電腦出錯了：' + (res.error || '沒有可以走的步'));
@@ -315,13 +338,16 @@ function connectLocal(opts) {
     try {
       if (a.t === '__rematch') {
         const prev = d.initOpts || {};
-        d.initOpts = { first: 1 - (prev.first || 0) };
+        d.initOpts = g === 'wall' ? { first: 1 - (prev.first || 0) } : { blackSide: 1 - (prev.blackSide || 0) };
+        d.aiBid = null;
         d.uid = Math.random().toString(36).slice(2, 10);
         d.thinking = false; pending = null;
         setState(engine.init(d.initOpts));
       } else {
-        if (d.thinking) throw new Error('電腦還在想，等一下');
-        setState(engine.apply(d.state, meInfo.side, a, Date.now()));
+        let next;
+        try { next = engine.apply(d.state, meInfo.side, a, Date.now()); }
+        catch (err) { throw d.thinking ? new Error('電腦還在想，等一下') : err; }
+        setState(next);
       }
       maybeThink();
     } catch (err) {
@@ -410,7 +436,7 @@ function render() {
 
   renderPlayers(s);
   if (s.game === 'wall') renderWall(s, myTurn); else renderGomoku(s, myTurn);
-  if (doc.local && doc.thinking && s.phase !== 'over') $('hint').innerHTML = '電腦思考中<span class="thinking-dots"></span>';
+  if (doc.local && doc.thinking && !myTurn && s.phase !== 'over') $('hint').innerHTML = '電腦思考中<span class="thinking-dots"></span>';
   renderResult(s);
   tickTimer();
 }

@@ -83,6 +83,7 @@
             <button type="button" class="btn" data-join="gomoku">加入</button>
           </div>
         </div>
+        <button type="button" class="btn ai-btn" data-ai="gomoku">🤖 跟電腦玩</button>
       </div>
       <p class="foot-note">對戰資料只在連線中傳遞，不會寫進記帳或評分資料。</p>
     </section>
@@ -158,13 +159,13 @@
       <button type="button" data-level="normal">普通</button>
       <button type="button" data-level="hard" class="on">很強</button>
     </div>
-    <div class="sheet-label">誰先手（先擺放、先移動）</div>
+    <div class="sheet-label" id="aiFirstLabel">誰先手（先擺放、先移動）</div>
     <div class="seg wide" id="aiFirstSeg">
       <button type="button" data-first="rand" class="on">抽籤</button>
       <button type="button" data-first="me">我</button>
       <button type="button" data-first="them">電腦</button>
     </div>
-    <p class="note" style="margin:10px 2px 0">跟電腦玩不計時，可以慢慢想。</p>
+    <p class="note" style="margin:10px 2px 0">跟電腦玩不計時，可以慢慢想。電腦看不到你的出價和點數，跟你一樣只能用猜的。</p>
     <div class="sheet-btns">
       <button type="button" class="btn ghost" data-close>取消</button>
       <button type="button" class="btn primary" id="aiGo">開始</button>
@@ -254,7 +255,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-20.11';
+window.GAME_BUILD = '2026-12-21.1';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();
