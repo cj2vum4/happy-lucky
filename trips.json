@@ -404,7 +404,7 @@
       "title": "雙子座流星雨",
       "startDate": "2026-12-13",
       "endDate": "2026-12-13",
-      "destination": "地點待補",
+      "destination": "啾啾咖啡",
       "people": 2,
       "status": "done",
       "tags": [
@@ -413,7 +413,9 @@
       "file": "20261213/261213雙子座流星雨.html",
       "itemPrefix": "geminids20261213__",
       "photos": [],
-      "spots": []
+      "spots": [
+        { "name": "啾啾咖啡", "category": "食物", "region": "", "emoji": "☕", "desc": "等雙子座流星雨，但什麼都沒看到", "mapUrl": "https://maps.google.com/?q=啾啾咖啡" }
+      ]
     }
   ]
 }
