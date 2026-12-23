@@ -132,7 +132,7 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
   <header class="app-header">
     <a href="../index.html" class="back-btn">‹</a>
     <div class="header-title">台中行</div>
-    <div class="header-meta">10/24–26<br>3天2夜</div>
+    <div class="header-meta">10/25–26<br>2天1夜</div>
   </header>
 
   <div class="pages">
@@ -140,10 +140,9 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
     <!-- PAGE: 總覽 -->
     <div class="page active" id="page-home">
       <div class="cover-card">
-        <h1>仙境方舟・夜市・文創・秋遊</h1>
-        <div class="dates">2026年10月24日（六）— 10月26日（一）・2人同遊</div>
+        <h1>夜市・文創・海線・秋遊</h1>
+        <div class="dates">2026年10月25日（日）— 10月26日（一）・2人同遊</div>
         <div class="cover-tags">
-          <span class="cover-tag">喜鵲方舟</span>
           <span class="cover-tag">夜市</span>
           <span class="cover-tag">文創</span>
           <span class="cover-tag">高美濕地</span>
@@ -151,36 +150,8 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
         </div>
       </div>
 
-      <div class="page-section-title">💰 預算概覽</div>
-      <div class="budget-hero">
-        <span class="budget-amount">NT$ 16,100</span>
-        <div class="budget-label">2人預估總花費</div>
-      </div>
-      <div class="budget-row">
-        <div class="budget-row-icon">🚄</div>
-        <div class="budget-row-name">高鐵往返 × 2（台北↔台中）</div>
-        <div class="budget-row-price">$2,200</div>
-      </div>
-      <div class="budget-row">
-        <div class="budget-row-icon">🏨</div>
-        <div class="budget-row-name">住宿 2晚</div>
-        <div class="budget-row-price">$7,000</div>
-      </div>
-      <div class="budget-row">
-        <div class="budget-row-icon">🍽️</div>
-        <div class="budget-row-name">餐飲（含逢甲夜市掃攤）</div>
-        <div class="budget-row-price">$4,500</div>
-      </div>
-      <div class="budget-row">
-        <div class="budget-row-icon">🧚</div>
-        <div class="budget-row-name">喜鵲方舟 FairyLand（入場+獨木舟×2）</div>
-        <div class="budget-row-price">$1,100</div>
-      </div>
-      <div class="budget-row">
-        <div class="budget-row-icon">🎟️</div>
-        <div class="budget-row-name">門票 / 市區交通 / 雜費</div>
-        <div class="budget-row-price">$1,300</div>
-      </div>
+      <div class="page-section-title">💰 實際花費</div>
+      <div id="ledgerBudget"></div>
     </div>
 
     <!-- PAGE: 交通 -->
@@ -212,7 +183,7 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
         <div class="transport-icon-wrap">🚗</div>
         <div class="transport-body">
           <div class="transport-title">海線景點（高美濕地）租車</div>
-          <div class="transport-sub">台中客運班次不密，租機車更彈性，D3 清晨出發</div>
+          <div class="transport-sub">台中客運班次不密，租機車更彈性，D2 清晨出發</div>
         </div>
       </div>
       <div class="section-label" style="margin-top:24px">🌐 行程地圖</div>
@@ -221,14 +192,13 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
           <button class="gmap-tab active" data-day="all" type="button">全部</button>
           <button class="gmap-tab" data-day="1" type="button">D1</button>
           <button class="gmap-tab" data-day="2" type="button">D2</button>
-          <button class="gmap-tab" data-day="3" type="button">D3</button>
         </div>
         <div id="gmap" class="gmap-canvas"></div>
       </div>
       <!--TRIPGMAP-->
 <script>
 (function () {
-  const SPOTS = [{"n":"喜鵲方舟 FairyLand","lat":24.326572,"lng":120.725122,"t":"spot","d":[1],"pid":"ChIJvU9SQgAFaTQRmVVIbnQcTQU"},{"n":"逢甲夜市","lat":24.176171,"lng":120.645627,"t":"food","d":[1],"pid":"ChIJK4W2WSIWaTQROebP2ugIGg8"},{"n":"彩虹眷村","lat":24.133715,"lng":120.609844,"t":"spot","d":[2],"pid":"ChIJ25Ul-Ic-aTQRNnMAjMs2iJo"},{"n":"東海大學・路思義教堂","lat":24.178895,"lng":120.600554,"t":"spot","d":[2],"pid":"ChIJp6dwUB4-aTQRTQhFCHoWYqQ"},{"n":"台中國家歌劇院","lat":24.162649,"lng":120.640303,"t":"spot","d":[2],"pid":"ChIJcaKjTOw9aTQR4mAeJzejtdg"},{"n":"宮原眼科","lat":24.137828,"lng":120.683555,"t":"food","d":[2],"pid":"ChIJ-bIJXaeQbjQRBlsPVLME9EY"},{"n":"審計新村","lat":24.144612,"lng":120.662841,"t":"spot","d":[2],"pid":"ChIJ-6EWw6E9aTQR3zvU6TYesbg"},{"n":"高美濕地","lat":24.313276,"lng":120.545184,"t":"spot","d":[3],"pid":"ChIJvT5yFSYTaTQRdlamuLSItpM"},{"n":"三井 Outlet 台中港","lat":24.258961,"lng":120.518505,"t":"spot","d":[3],"pid":"ChIJY-bwtRY9aTQRxoY6m3u_ea4"}], ROUTES = {"1":["喜鵲方舟 FairyLand","逢甲夜市"],"2":["彩虹眷村","東海大學・路思義教堂","台中國家歌劇院","宮原眼科","審計新村"],"3":["高美濕地","三井 Outlet 台中港"]}, DCOL = {"1":"#e8913c","2":"#18a0b0","3":"#6e8b3d"}, KEY = 'AIzaSyDohDNbe_FmGwtBsvnMsb1V3eEO1n-Ukeo', REGION = '台中';
+  const SPOTS = [{"n":"彩虹眷村","lat":24.133715,"lng":120.609844,"t":"spot","d":[1],"pid":"ChIJ25Ul-Ic-aTQRNnMAjMs2iJo"},{"n":"東海大學・路思義教堂","lat":24.178895,"lng":120.600554,"t":"spot","d":[1],"pid":"ChIJp6dwUB4-aTQRTQhFCHoWYqQ"},{"n":"台中國家歌劇院","lat":24.162649,"lng":120.640303,"t":"spot","d":[1],"pid":"ChIJcaKjTOw9aTQR4mAeJzejtdg"},{"n":"宮原眼科","lat":24.137828,"lng":120.683555,"t":"food","d":[1],"pid":"ChIJ-bIJXaeQbjQRBlsPVLME9EY"},{"n":"審計新村","lat":24.144612,"lng":120.662841,"t":"spot","d":[1],"pid":"ChIJ-6EWw6E9aTQR3zvU6TYesbg"},{"n":"高美濕地","lat":24.313276,"lng":120.545184,"t":"spot","d":[2],"pid":"ChIJvT5yFSYTaTQRdlamuLSItpM"},{"n":"三井 Outlet 台中港","lat":24.258961,"lng":120.518505,"t":"spot","d":[2],"pid":"ChIJY-bwtRY9aTQRxoY6m3u_ea4"}], ROUTES = {"1":["彩虹眷村","東海大學・路思義教堂","台中國家歌劇院","宮原眼科","審計新村"],"2":["高美濕地","三井 Outlet 台中港"]}, DCOL = {"1":"#18a0b0","2":"#6e8b3d"}, KEY = 'AIzaSyDohDNbe_FmGwtBsvnMsb1V3eEO1n-Ukeo', REGION = '台中';
   const ICON = { spot:'#1B91C9', food:'#D4883C', stay:'#8B6BB1', air:'#E05252' };
   let map, info, bounds, markers = [], lines = {}, loaded = false, loading = false;
 
@@ -313,63 +283,14 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
     <!-- PAGE: 行程 -->
     <div class="page" id="page-itinerary">
       <div class="day-tabs" id="dayTabs">
-        <button class="day-tab-btn active" data-day="d1">D1 10/24</button>
-        <button class="day-tab-btn" data-day="d2">D2 10/25</button>
-        <button class="day-tab-btn" data-day="d3">D3 10/26</button>
+        <button class="day-tab-btn active" data-day="d1">D1 10/25</button>
+        <button class="day-tab-btn" data-day="d2">D2 10/26</button>
       </div>
 
       <!-- D1 -->
       <div class="day-panel active" id="day-d1">
         <div class="day-banner">
           <div class="day-banner-num">D1</div>
-          <div class="day-banner-info">
-            <div class="day-banner-title">喜鵲方舟仙境 · 透明獨木舟 · 逢甲夜市</div>
-            <div class="day-banner-date">10月24日（六）</div>
-          </div>
-        </div>
-        <div class="itinerary-list">
-          <div class="itinerary-item">
-            <div class="itinerary-time-col"><div class="itinerary-time">09:30</div><div class="itinerary-line"></div></div>
-            <div class="itinerary-dot"></div>
-            <div class="itinerary-card">
-              <div class="itinerary-card-top"><div class="itinerary-name">高鐵出發台中</div><span class="itype itype-動">動</span></div>
-              <div class="itinerary-desc">台北→台中約 40分鐘・抵達後前往后里（車程約30分）</div>
-              <a class="nav-btn" href="https://www.thsrc.com.tw" target="_blank" rel="noopener">🚄 高鐵訂票</a>
-            </div>
-          </div>
-          <div class="itinerary-item">
-            <div class="itinerary-time-col"><div class="itinerary-time">12:00</div><div class="itinerary-line"></div></div>
-            <div class="itinerary-dot"></div>
-            <div class="itinerary-card">
-              <div class="itinerary-card-top"><div class="itinerary-name">喜鵲方舟 FairyLand</div><span class="itype itype-動">動</span></div>
-              <div class="itinerary-desc">后里秘境仙境・天空之鏡＋鏡面步道・朗月湖透明獨木舟（+$200/人）・梅花鹿餵食・浣熊放出（15:00–15:30）・水豚・火爐烤茶・魔法樹屋・假日 $350/人・需事先 Facebook 預約</div>
-              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E5%96%9C%E9%B5%B2%E6%96%B9%E8%88%9F+%E5%90%8E%E9%87%8C+%E5%8F%B0%E4%B8%AD" target="_blank" rel="noopener">🧭 導航</a>
-            </div>
-          </div>
-          <div class="itinerary-item">
-            <div class="itinerary-time-col"><div class="itinerary-time">17:30</div><div class="itinerary-line"></div></div>
-            <div class="itinerary-dot"></div>
-            <div class="itinerary-card">
-              <div class="itinerary-card-top"><div class="itinerary-name">返回市區 + check-in</div><span class="itype itype-宿">宿</span></div>
-              <div class="itinerary-desc">后里→台中市區約30分・辦理住宿入住</div>
-            </div>
-          </div>
-          <div class="itinerary-item">
-            <div class="itinerary-time-col"><div class="itinerary-time">19:00</div><div class="itinerary-line"></div></div>
-            <div class="itinerary-dot"></div>
-            <div class="itinerary-card">
-              <div class="itinerary-card-top"><div class="itinerary-name">逢甲夜市</div><span class="itype itype-食">食</span></div>
-              <div class="itinerary-desc">台中最大夜市・大麻花・懶人蝦・烤玉米・雞排・撐到走不動</div>
-              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E9%80%A2%E7%94%B2%E5%A4%9C%E5%B8%82" target="_blank" rel="noopener">🧭 導航</a>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- D2 -->
-      <div class="day-panel" id="day-d2">
-        <div class="day-banner">
-          <div class="day-banner-num">D2</div>
           <div class="day-banner-info">
             <div class="day-banner-title">彩虹眷村 · 東海大學 · 宮原眼科 · 審計新村</div>
             <div class="day-banner-date">10月25日（日）</div>
@@ -449,10 +370,10 @@ body { font-family: var(--body); color: var(--coffee); background: var(--cream);
         </div>
       </div>
 
-      <!-- D3 -->
-      <div class="day-panel" id="day-d3">
+      <!-- D2 -->
+      <div class="day-panel" id="day-d2">
         <div class="day-banner">
-          <div class="day-banner-num">D3</div>
+          <div class="day-banner-num">D2</div>
           <div class="day-banner-info">
             <div class="day-banner-title">高美濕地 · 三井 Outlet · 返程</div>
             <div class="day-banner-date">10月26日（一）</div>

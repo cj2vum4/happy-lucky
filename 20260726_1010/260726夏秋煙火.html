@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>2026 夏秋煙火</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Noto+Serif+TC:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --pea: #6C6BC0;
+  --pea-dark: #3F3E8A;
+  --pea-light: #CFCEF0;
+  --pea-bg: #EEEEFA;
+  --cream: #F8F2E4;
+  --cream-dark: #EEE0C0;
+  --paper: #FDFAF0;
+  --rose: #C97A6E;
+  --rose-dark: #A45448;
+  --rose-bg: #FAF0EE;
+  --coffee: #2A1E0A;
+  --coffee-mid: #5A4020;
+  --coffee-light: #8A6840;
+  --coffee-faint: #C4A870;
+  --amber: #D4883C;
+  --amber-bg: #FDF3E7;
+  --ink: #1A1208;
+  --hand: 'Caveat', cursive;
+  --body: 'Noto Serif TC', serif;
+  --tab-h: 72px;
+  --header-h: 60px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html { height: 100%; }
+body {
+  font-family: var(--body);
+  color: var(--coffee);
+  background: var(--cream);
+  height: 100%;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.app {
+  max-width: 430px;
+  margin: 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  position: relative;
+  box-shadow: 0 0 40px rgba(0,0,0,0.12);
+  overflow: hidden;
+}
+
+.app-header {
+  height: var(--header-h);
+  background: var(--paper);
+  border-bottom: 1px solid var(--cream-dark);
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+}
+.back-btn {
+  font-family: var(--hand);
+  font-size: 26px;
+  color: var(--coffee-light);
+  text-decoration: none;
+  margin-right: 10px;
+  line-height: 1;
+}
+.header-title {
+  font-family: var(--hand);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--coffee);
+  flex: 1;
+  line-height: 1;
+}
+.header-meta {
+  font-size: 11px;
+  color: var(--coffee-light);
+  font-family: var(--body);
+  text-align: right;
+  line-height: 1.4;
+}
+
+.pages {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+.page {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 20px 16px calc(20px + var(--safe-bottom));
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+.page.active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.tab-bar {
+  height: calc(var(--tab-h) + var(--safe-bottom));
+  padding-bottom: var(--safe-bottom);
+  background: rgba(253,250,240,0.97);
+  border-top: 1px solid var(--cream-dark);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  z-index: 20;
+}
+.tab-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--coffee-faint);
+  font-family: var(--body);
+  font-size: 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.15s;
+  padding: 8px 4px 6px;
+  position: relative;
+}
+.tab-btn.active { color: var(--pea-dark); }
+.tab-icon { font-size: 22px; line-height: 1; transition: transform 0.15s; }
+.tab-btn.active .tab-icon { transform: scale(1.1); }
+.tab-label { font-size: 10px; font-weight: 500; letter-spacing: 0.02em; }
+.tab-btn.active::after {
+  content: '';
+  position: absolute;
+  top: 0; left: 50%;
+  transform: translateX(-50%);
+  width: 28px; height: 2.5px;
+  background: var(--pea-dark);
+  border-radius: 0 0 3px 3px;
+}
+.tab-btn:active .tab-icon { transform: scale(0.92); }
+
+.cover-card {
+  background: linear-gradient(145deg, var(--pea-light) 0%, #EEEEFA 50%, var(--cream-dark) 100%);
+  border-radius: 16px;
+  padding: 28px 22px 22px;
+  margin-bottom: 16px;
+  position: relative;
+  overflow: hidden;
+}
+.cover-card::before {
+  content: '🎆';
+  position: absolute;
+  right: 16px; top: 16px;
+  font-size: 48px;
+  opacity: 0.25;
+  transform: rotate(10deg);
+}
+.cover-card h1 {
+  font-family: var(--hand);
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--coffee);
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+.cover-card .dates { font-size: 13px; color: var(--coffee-mid); margin-bottom: 16px; }
+.cover-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.cover-tag {
+  background: rgba(255,255,255,0.65);
+  border: 1px solid rgba(63,62,138,0.25);
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--pea-dark);
+  font-weight: 500;
+}
+
+.budget-hero {
+  background: var(--pea-bg);
+  border-radius: 16px;
+  padding: 24px;
+  text-align: center;
+  margin-bottom: 16px;
+  border: 1px solid rgba(63,62,138,0.15);
+}
+.budget-amount {
+  font-family: var(--hand);
+  font-size: 52px;
+  font-weight: 700;
+  color: var(--pea-dark);
+  line-height: 1;
+  display: block;
+}
+.budget-label { font-size: 12px; color: var(--coffee-light); margin-top: 4px; }
+.budget-row {
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  background: var(--cream);
+  border-radius: 12px;
+  margin-bottom: 8px;
+  gap: 12px;
+}
+.budget-row-icon { font-size: 22px; width: 36px; text-align: center; flex-shrink: 0; }
+.budget-row-name { flex: 1; font-size: 14px; color: var(--coffee); }
+.budget-row-price { font-family: var(--hand); font-size: 20px; color: var(--coffee); font-weight: 600; }
+
+.transport-card {
+  background: var(--cream);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.transport-icon-wrap {
+  width: 44px; height: 44px;
+  background: var(--paper);
+  border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px;
+  flex-shrink: 0;
+  border: 1px solid var(--cream-dark);
+}
+.transport-body { flex: 1; min-width: 0; }
+.transport-title { font-size: 14px; font-weight: 600; color: var(--coffee); margin-bottom: 3px; }
+.transport-sub { font-size: 12px; color: var(--coffee-light); }
+
+.day-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 18px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.day-tabs::-webkit-scrollbar { display: none; }
+.day-tab-btn {
+  flex-shrink: 0;
+  border: 1.5px solid var(--cream-dark);
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 6px 16px;
+  font-family: var(--body);
+  font-size: 13px;
+  color: var(--coffee-mid);
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.day-tab-btn.active { background: var(--pea-dark); border-color: var(--pea-dark); color: white; }
+.day-tab-btn:active { transform: scale(0.95); }
+.day-panel { display: none; }
+.day-panel.active { display: block; }
+
+.day-banner {
+  background: linear-gradient(120deg, var(--pea-dark) 0%, #2B2A66 100%);
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.day-banner-num { font-family: var(--hand); font-size: 42px; font-weight: 700; color: rgba(255,255,255,0.9); line-height: 1; flex-shrink: 0; }
+.day-banner-info { flex: 1; }
+.day-banner-title { font-family: var(--hand); font-size: 17px; color: white; font-weight: 600; margin-bottom: 2px; }
+.day-banner-date { font-size: 11px; color: rgba(255,255,255,0.65); }
+
+.itinerary-list { display: flex; flex-direction: column; gap: 0; }
+.itinerary-item { display: flex; gap: 0; position: relative; }
+.itinerary-time-col { width: 52px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; padding-top: 14px; }
+.itinerary-time { font-family: var(--hand); font-size: 15px; color: var(--rose-dark); font-weight: 600; line-height: 1; text-align: center; }
+.itinerary-line { width: 2px; flex: 1; background: var(--pea-light); margin-top: 6px; min-height: 20px; }
+.itinerary-item:last-child .itinerary-line { display: none; }
+.itinerary-dot { position: absolute; left: 44px; top: 17px; width: 10px; height: 10px; border-radius: 50%; background: var(--paper); border: 2.5px solid var(--pea-dark); z-index: 1; }
+.itinerary-card { flex: 1; background: var(--cream); border-radius: 12px; padding: 12px 14px; margin: 8px 0 8px 12px; }
+.itinerary-card-top { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+.itinerary-name { font-size: 14px; font-weight: 600; color: var(--coffee); flex: 1; line-height: 1.3; }
+.itype { font-size: 10px; padding: 2px 7px; border-radius: 10px; flex-shrink: 0; font-weight: 600; letter-spacing: 0.02em; margin-top: 1px; }
+.itype-食 { background: var(--rose-bg); color: var(--rose-dark); }
+.itype-動 { background: var(--amber-bg); color: #8C5A1A; }
+.itype-宿 { background: #EEF0F8; color: #4A4F8C; }
+.itinerary-desc { font-size: 12px; color: var(--coffee-light); line-height: 1.5; margin-bottom: 8px; }
+.nav-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--pea-dark);
+  text-decoration: none; background: white;
+  border: 1px solid var(--pea-light); border-radius: 20px;
+  padding: 5px 12px; font-weight: 500;
+  touch-action: manipulation; transition: background 0.12s;
+}
+.nav-btn:active { background: var(--pea-bg); transform: scale(0.97); }
+
+.page-section-title { font-family: var(--hand); font-size: 20px; font-weight: 700; color: var(--coffee); margin-bottom: 14px; padding-left: 4px; }
+</style>
+<link rel="stylesheet" href="../assets/trip-page.css">
+<link rel="manifest" href="../manifest.json">
+<meta name="theme-color" content="#FBF7EC">
+</head>
+<body>
+
+<div class="app">
+
+  <header class="app-header">
+    <a href="../index.html" class="back-btn">‹</a>
+    <div class="header-title">夏秋煙火</div>
+    <div class="header-meta">7/26–10/10<br>共 5 場</div>
+  </header>
+
+  <div class="pages">
+
+    <!-- PAGE: 總覽 -->
+    <div class="page active" id="page-home">
+      <div class="cover-card">
+        <h1>一起看的五場煙火</h1>
+        <div class="dates">2026年 7/26・8/5・8/9・8/30・10/10・2人同遊</div>
+        <div class="cover-tags">
+          <span class="cover-tag">煙火</span>
+          <span class="cover-tag">東石</span>
+          <span class="cover-tag">大稻埕</span>
+          <span class="cover-tag">淡水</span>
+          <span class="cover-tag">台北101</span>
+        </div>
+      </div>
+
+      <div class="page-section-title">💰 實際花費</div>
+      <div id="ledgerBudget"></div>
+    </div>
+
+    <!-- PAGE: 交通 -->
+    <div class="page" id="page-traffic">
+      <div class="page-section-title">🚇 交通</div>
+      <div class="transport-card">
+        <div class="transport-icon-wrap">📝</div>
+        <div class="transport-body">
+          <div class="transport-title">交通待補</div>
+          <div class="transport-sub">還沒有交通紀錄</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE: 行程 -->
+    <div class="page" id="page-itinerary">
+      <div class="day-tabs" id="dayTabs">
+        <button class="day-tab-btn active" data-day="d1">7/26</button>
+        <button class="day-tab-btn" data-day="d2">8/5</button>
+        <button class="day-tab-btn" data-day="d3">8/9</button>
+        <button class="day-tab-btn" data-day="d4">8/30</button>
+        <button class="day-tab-btn" data-day="d5">10/10</button>
+      </div>
+
+      <div class="day-panel active" id="day-d1">
+        <div class="day-banner">
+          <div class="day-banner-num">7/26</div>
+          <div class="day-banner-info">
+            <div class="day-banner-title">嘉義煙火</div>
+            <div class="day-banner-date">7月26日（日）</div>
+          </div>
+        </div>
+        <div class="itinerary-list">
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">19:30</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">嘉義煙火</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">東石漁人碼頭</div>
+              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E6%9D%B1%E7%9F%B3%E6%BC%81%E4%BA%BA%E7%A2%BC%E9%A0%AD" target="_blank" rel="noopener">🧭 導航</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="day-panel" id="day-d2">
+        <div class="day-banner">
+          <div class="day-banner-num">8/5</div>
+          <div class="day-banner-info">
+            <div class="day-banner-title">大稻埕煙火</div>
+            <div class="day-banner-date">8月5日（三）</div>
+          </div>
+        </div>
+        <div class="itinerary-list">
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">19:00</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">音樂</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">19:00–20:00</div>
+            </div>
+          </div>
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">20:00</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">大稻埕煙火</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">20:00–20:08</div>
+              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E5%A4%A7%E7%A8%BB%E5%9F%95%E7%A2%BC%E9%A0%AD" target="_blank" rel="noopener">🧭 導航</a>
+            </div>
+          </div>
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">20:08</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">音樂</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">到 21:00</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="day-panel" id="day-d3">
+        <div class="day-banner">
+          <div class="day-banner-num">8/9</div>
+          <div class="day-banner-info">
+            <div class="day-banner-title">夏季煙火</div>
+            <div class="day-banner-date">8月9日（日）</div>
+          </div>
+        </div>
+        <div class="itinerary-list">
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">16:30</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">夏季煙火</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">淡水油車口・16:30–22:30</div>
+              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E6%B7%A1%E6%B0%B4%20%E6%B2%B9%E8%BB%8A%E5%8F%A3" target="_blank" rel="noopener">🧭 導航</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="day-panel" id="day-d4">
+        <div class="day-banner">
+          <div class="day-banner-num">8/30</div>
+          <div class="day-banner-info">
+            <div class="day-banner-title">淡水煙火</div>
+            <div class="day-banner-date">8月30日（日）</div>
+          </div>
+        </div>
+        <div class="itinerary-list">
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">13:30</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">淡水</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">13:30 開始</div>
+            </div>
+          </div>
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">20:00</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">淡水煙火</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">20:00–20:10</div>
+              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E6%B7%A1%E6%B0%B4" target="_blank" rel="noopener">🧭 導航</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="day-panel" id="day-d5">
+        <div class="day-banner">
+          <div class="day-banner-num">10/10</div>
+          <div class="day-banner-info">
+            <div class="day-banner-title">台北 101 國慶煙火</div>
+            <div class="day-banner-date">10月10日（六）</div>
+          </div>
+        </div>
+        <div class="itinerary-list">
+          <div class="itinerary-item">
+            <div class="itinerary-time-col"><div class="itinerary-time">21:00</div><div class="itinerary-line"></div></div>
+            <div class="itinerary-dot"></div>
+            <div class="itinerary-card">
+              <div class="itinerary-card-top"><div class="itinerary-name">國慶煙火暨無人機展演</div><span class="itype itype-動">動</span></div>
+              <div class="itinerary-desc">101 煙火＋600 台無人機＋建築燈光主秀・約 14 分鐘</div>
+              <a class="nav-btn" href="https://www.google.com/maps/search/?api=1&query=%E5%8F%B0%E5%8C%97101" target="_blank" rel="noopener">🧭 導航</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE: 景點 -->
+    <div class="page" id="page-spots">
+      <div class="page-section-title">📍 景點</div>
+      <div id="spotList"></div>
+    </div>
+
+    <!-- PAGE: 照片 -->
+    <div class="page" id="page-photos">
+      <div class="photo-wall" id="photoWall"></div>
+    </div>
+
+  </div><!-- /pages -->
+
+  <nav class="tab-bar" aria-label="主選單">
+    <button class="tab-btn active" data-page="page-home" type="button">
+      <span class="tab-icon">🏠</span>
+      <span class="tab-label">總覽</span>
+    </button>
+    <button class="tab-btn" data-page="page-traffic" type="button">
+      <span class="tab-icon">🚇</span>
+      <span class="tab-label">交通</span>
+    </button>
+    <button class="tab-btn" data-page="page-itinerary" type="button">
+      <span class="tab-icon">📅</span>
+      <span class="tab-label">行程</span>
+    </button>
+    <button class="tab-btn" data-page="page-spots" type="button">
+      <span class="tab-icon">📍</span>
+      <span class="tab-label">景點</span>
+    </button>
+    <button class="tab-btn" data-page="page-photos" type="button">
+      <span class="tab-icon">📷</span>
+      <span class="tab-label">照片</span>
+    </button>
+  </nav>
+
+</div>
+
+<div id="photoOverlay"></div>
+<button id="photoRefreshBtn">↺</button>
+
+<script>
+const tabBtns = document.querySelectorAll('.tab-btn');
+const pages = document.querySelectorAll('.page');
+tabBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.page;
+    tabBtns.forEach(b => b.classList.remove('active'));
+    pages.forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(target).classList.add('active');
+  });
+});
+
+
+const dayTabBtns = document.querySelectorAll('.day-tab-btn');
+const dayPanels = document.querySelectorAll('.day-panel');
+dayTabBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const day = btn.dataset.day;
+    dayTabBtns.forEach(b => b.classList.remove('active'));
+    dayPanels.forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('day-' + day).classList.add('active');
+  });
+});
+
+</script>
+
+<script>window.TRIP_ID = 'fireworks-2026';</script>
+<script src="../assets/trip-page.js" defer></script>
+</body>
+</html>
