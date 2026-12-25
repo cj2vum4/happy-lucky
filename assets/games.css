@@ -136,7 +136,7 @@ button { font-family: inherit; color: inherit; }
 .net-status { font-size: 12.5px; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px; background: #fff7e8; border: 1px solid var(--warn); }
 .net-status.error { background: #fff0ee; border-color: var(--err); color: var(--err); }
 
-.players { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; }
+.players { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; position: relative; z-index: 20; }
 .pchip {
   flex: 1; border: 2px solid var(--coffee); border-radius: 4px; padding: 7px 9px; background: #fff;
   display: flex; align-items: center; gap: 8px; min-width: 0; position: relative;
@@ -258,7 +258,7 @@ button { font-family: inherit; color: inherit; }
 
 /* 等待 / 結果 */
 .waiting, .result {
-  position: absolute; inset: 0; z-index: 20; background: rgba(251,247,236,.94);
+  position: absolute; inset: 0; z-index: 40; background: rgba(251,247,236,.94);
   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px;
 }
 .w-title { font-size: 18px; font-weight: 700; }
@@ -424,4 +424,49 @@ button { font-family: inherit; color: inherit; }
   .fx-pop, .fx-bump, .fx-in, .fx-shake, .wwall.fx-grow-h, .wwall.fx-grow-v, .wcell.fx-fill, .kcard.fx-flip, .board-wrap.fx-myturn .board, .timer.low .timer-fill { animation: fxFade .25s ease both !important; }
   .gstone.fx-drop, .rv-line.fx-drop { animation-name: fxFade !important; animation-duration: .3s !important; }
   @keyframes fxFade { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* ---------- 角色頭像（Happy／Lucky／電腦）與互傳表情 ---------- */
+.pav-wrap { position: relative; width: 42px; height: 42px; flex-shrink: 0; padding: 0; margin: 0; border: 0; background: none; font: inherit; color: inherit; }
+button.pav-wrap { cursor: pointer; }
+.pav { display: block; width: 100%; height: 100%; border-radius: 50%; border: 2px solid var(--coffee); background-color: #f7efe3; background-size: 500% 100%; background-repeat: no-repeat; box-sizing: border-box; }
+.pav-badge { position: absolute; right: -5px; bottom: -5px; transform: scale(.72); transform-origin: bottom right; display: flex; background: #fff; border-radius: 6px; padding: 1px; }
+.pav-badge:empty { display: none; }
+.pav-wrap.mine::after { content: '💬'; position: absolute; left: -6px; top: -7px; font-size: 12px; filter: drop-shadow(0 1px 0 #fff); }
+.pchip.offline .pav { filter: grayscale(1); }
+/* 待機呼吸、思考搖頭、得意歪頭、懊惱垂頭、勝利跳 */
+.pav.e-wait { animation: avBreath 3.2s ease-in-out infinite; }
+.pav.e-think { animation: avSway 2.2s ease-in-out infinite; }
+.pav.e-smug { animation: avTilt .5s ease both; }
+.pav.e-sad { animation: avDroop .6s ease both; }
+.pav.e-win { animation: avHop .45s ease-in-out infinite alternate; }
+@keyframes avBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+@keyframes avSway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes avTilt { from { transform: rotate(0); } to { transform: rotate(8deg) scale(1.04); } }
+@keyframes avDroop { 0% { transform: none; } 30% { transform: translateX(-2px) rotate(-3deg); } 60% { transform: translateX(2px) rotate(2deg); } 100% { transform: translateY(2px) scale(.97); } }
+@keyframes avHop { from { transform: translateY(0); } to { transform: translateY(-4px) rotate(-3deg); } }
+.pav.pav-pop { animation: avPop .42s cubic-bezier(.3,1.6,.5,1) both !important; }
+@keyframes avPop { from { transform: scale(.6); } to { transform: scale(1); } }
+
+.emote-pick { position: absolute; top: calc(100% + 6px); left: -2px; z-index: 30; display: flex; gap: 2px; background: var(--paper); border: 2px solid var(--coffee); border-radius: 8px; box-shadow: 3px 3px 0 var(--coffee); padding: 5px; animation: pop .18s ease; }
+.emote-pick.right { left: auto; right: -2px; }
+.emote-pick button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font: inherit; font-size: 11px; font-weight: 700; color: var(--coffee); padding: 2px 3px; cursor: pointer; border-radius: 6px; }
+.emote-pick button:active { background: var(--pea-bg, #fdeef2); }
+.emote-pick .pav { width: 42px; height: 42px; animation: none; }
+
+.emote-pop { position: fixed; z-index: 150; pointer-events: none; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); animation: emotePop 2.6s ease forwards; }
+.emote-pop .pav { width: 92px; height: 92px; border-width: 3px; box-shadow: 3px 3px 0 var(--coffee); }
+.emote-pop .ep-label { margin-top: 5px; background: #fff; border: 2px solid var(--coffee); border-radius: 12px; padding: 2px 12px; font-weight: 700; font-size: 15px; box-shadow: 2px 2px 0 var(--coffee); }
+@keyframes emotePop { 0% { opacity: 0; transform: translate(-50%, -12px) scale(.4); } 12% { opacity: 1; transform: translate(-50%, 0) scale(1.08); } 20% { transform: translate(-50%, 0) scale(1); } 80% { opacity: 1; transform: translate(-50%, 6px); } 100% { opacity: 0; transform: translate(-50%, 16px) scale(.9); } }
+
+.r-avs { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 10px; }
+.r-avs:empty { display: none; }
+.r-avs .pav { width: 68px; height: 68px; border-width: 3px; }
+.r-vs { font-weight: 700; color: var(--coffee-light); font-size: 13px; }
+.wait-av { display: flex; justify-content: center; margin-bottom: 8px; }
+.wait-av .pav { width: 84px; height: 84px; border-width: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pav, .pav.pav-pop { animation: none !important; }
+  .emote-pop { animation-duration: 2.6s; }
 }

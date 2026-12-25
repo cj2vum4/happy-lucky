@@ -12,7 +12,7 @@
 
 const SB_URL = 'https://cmwtceczabbszhdgvwcj.supabase.co';
 const SB_KEY = 'sb_publishable_hDrADaLoZfAGDJH1i_JeHw_OSv_oqAu';
-const VERSION = '2026-12-25.2';
+const VERSION = '2026-12-25.3';
 const RULES_VERSION = () => (window.HLGameRules && window.HLGameRules.VERSION) || '?';
 const SESSION_KEY = 'hl-game-session';
 const CLIENT_KEY = 'hl-game-client';
@@ -258,6 +258,7 @@ function connect(opts) {
     });
     channel.on('broadcast', { event: 'm' }, ({ payload: m }) => {
       if (!m || m.from === me.id || closed) return;
+      if (m.kind === 'emote') { opts.onEmote && opts.onEmote(m.from, m.e); return; }   // 互傳表情：不進 state
       if (me.isHost) {
         if (m.kind === 'hello') hostOnHello(m.from, m.name, m.v);
         else if (m.kind === 'act') processing = processing.then(() => hostHandleAct(m.from, m.action, m.actId));
@@ -305,6 +306,8 @@ function connect(opts) {
     else send('act', { action, actId });
   }
 
+  function emote(e) { send('emote', { e }); }
+
   function leave(forget = true) {
     closed = true;
     clearTimeout(timer); clearInterval(helloTimer); clearInterval(heartbeat);
@@ -323,7 +326,7 @@ function connect(opts) {
   });
 
   start();
-  return { act, leave, me, getDoc: () => doc, room, game };
+  return { act, leave, emote, me, getDoc: () => doc, room, game };
 }
 
 window.HLGameNet = { VERSION, connect, newRoomCode, sha256, randomSalt, loadSession, clearSession, clientId };

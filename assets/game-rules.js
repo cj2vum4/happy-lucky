@@ -730,7 +730,7 @@ const Cards = (() => {
 })();
 
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-25.2';
+const VERSION = '2026-12-25.3';
 const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku, cards: Cards };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;

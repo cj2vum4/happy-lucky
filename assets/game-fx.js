@@ -9,7 +9,7 @@
 (function (root) {
 'use strict';
 
-const VERSION = '2026-12-25.2';
+const VERSION = '2026-12-25.3';
 const reduced = () => !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const PAPER = ['#E8879E', '#F5C2CE', '#3F84A6', '#BFDBEA', '#F2C14E', '#8DC08F', '#fff'];
@@ -291,7 +291,9 @@ const SFX = (() => {
     tick: () => tone(1050, 0.035, { type: 'square', gain: 0.035 }),
     win: () => { notes([523, 659, 784, 1047], 0.11, { type: 'triangle', gain: 0.16, dur: 0.32 }); notes([1568, 2093], 0.08, { gain: 0.05, at: 0.48, dur: 0.4 }); },
     lose: () => notes([523, 440, 370, 294], 0.16, { type: 'triangle', gain: 0.12, dur: 0.38 }),
-    draw: () => notes([523, 523, 659], 0.14, { type: 'triangle', gain: 0.1, dur: 0.3 })
+    draw: () => notes([523, 523, 659], 0.14, { type: 'triangle', gain: 0.1, dur: 0.3 }),
+    // 互傳表情：啵啵
+    emote: () => { tone(620, 0.09, { type: 'sine', to: 900, gain: 0.14 }); tone(880, 0.12, { type: 'sine', to: 1250, gain: 0.12, at: 0.1 }); }
   };
   function play(name, delay = 0) {
     if (!enabled || !LIB[name]) return;

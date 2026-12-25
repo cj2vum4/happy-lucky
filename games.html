@@ -129,6 +129,7 @@
       </details>
 
       <div class="waiting" id="waiting" hidden>
+        <div class="wait-av" id="waitAv"></div>
         <div class="w-title">等待對方加入</div>
         <div class="w-code" id="waitCode"></div>
         <div class="w-sub">請對方打開遊戲室，在同一個遊戲輸入這個房號</div>
@@ -137,6 +138,7 @@
 
       <div class="result" id="result" hidden>
         <div class="result-card">
+          <div class="r-avs" id="rAvs"></div>
           <div class="r-title" id="rTitle"></div>
           <div class="r-detail" id="rDetail"></div>
           <div class="r-btns">
@@ -310,7 +312,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-25.2';
+window.GAME_BUILD = '2026-12-25.3';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();

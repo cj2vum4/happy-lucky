@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026-12-25.2';
+const VERSION = '2026-12-25.3';
 const CORE_CACHE = `happy-lucky-core-${VERSION}`;
 const RUNTIME_CACHE = `happy-lucky-runtime-${VERSION}`;
 const IMAGE_CACHE = `happy-lucky-images-${VERSION}`;
@@ -28,6 +28,9 @@ const CORE_ASSETS = [
   './assets/games-ui.js',
   './assets/game-ai.js',
   './assets/game-fx.js',
+  './assets/game-avatars/happy.webp',
+  './assets/game-avatars/lucky.webp',
+  './assets/game-avatars/robot.webp',
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/icon-512-maskable.png',

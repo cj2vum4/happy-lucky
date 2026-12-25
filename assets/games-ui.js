@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-25.2';
+const UI_VERSION = '2026-12-25.3';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
@@ -206,6 +206,7 @@ function enterRoom(g, room, role, initOpts) {
     onDoc: (d, m) => { doc = d; me = m; render(); },
     onStatus: setStatus,
     onError: msg => toast(msg),
+    onEmote,
     onVersionMismatch: showUpdateButton
   });
 }
@@ -238,7 +239,7 @@ function enterLocal(g, initOpts, level, saved) {
   const url = new URL(location.href);
   url.searchParams.delete('g'); url.searchParams.delete('room');
   history.replaceState(null, '', url);
-  conn = connectLocal({ game: g, initOpts, level, saved, name: myName(), onDoc: (d, m) => { doc = d; me = m; render(); }, onError: msg => toast(msg) });
+  conn = connectLocal({ game: g, initOpts, level, saved, name: myName(), onDoc: (d, m) => { doc = d; me = m; render(); }, onError: msg => toast(msg), onEmote });
 }
 
 // 跟網路連線同樣的介面（act / leave / getDoc），但房主、對手都在這支手機上；電腦固定是 side 1
@@ -374,7 +375,10 @@ function connectLocal(opts) {
     if (clear) localStorage.removeItem(LOCAL_KEY(g));
   }
   setTimeout(() => { emit(); maybeThink(); }, 0);
-  return { act, leave, me: meInfo, getDoc: () => d, room: 'AI', game: g, local: true };
+  // 傳表情給電腦：電腦過一下回一個表情
+  const EMOTE_REPLY = { wait: 'think', think: 'smug', smug: 'sad', sad: 'smug', win: 'win' };
+  function emote(e) { later(() => opts.onEmote && opts.onEmote('cpu', EMOTE_REPLY[e] || 'wait'), 900 + Math.random() * 500); }
+  return { act, leave, emote, me: meInfo, getDoc: () => d, room: 'AI', game: g, local: true };
 }
 
 function leaveRoom() {
@@ -443,6 +447,7 @@ function render() {
   const s = doc.state;
   $('waiting').hidden = !(me.isHost && !doc.players[1]);
   $('waitCode').textContent = doc.room;
+  if (!$('waiting').hidden) setHTML($('waitAv'), avHTML(0, 'wait'));
 
   if (s.phase !== 'over' && s.phase !== 'between') ui.viewBoard = false;
   const myTurn = isMyTurn(s);
@@ -474,6 +479,7 @@ function render() {
 
 function renderPlayers(s) {
   const act = activeSides(s);
+  const moods = [moodOf(0, s), moodOf(1, s)];
   const peers = new Set(me.peers || []);
   const html = [0, 1].map(side => {
     const p = doc.players[side];
@@ -503,11 +509,94 @@ function renderPlayers(s) {
       if (s.phase !== 'over' && s.proposer === col) tag = '<span class="ptag">出題</span>';
     }
     const who = !p ? '等待加入' : esc(p.name) + (me.side === side ? '<small style="font-size:11px;font-weight:400">（你）</small>' : '');
+    // 角色頭像（自己的可以點，傳表情給對方）；遊戲的棋子圖示縮小放在頭像右下角
+    const mine = side === me.side && !me.spectator;
+    if (p) {
+      const e = moods[side];
+      const pick = mine && ui.emoteOpen ? `<div class="emote-pick ${side === 1 ? 'right' : ''}">${EMOTES.map(x => `<button type="button" data-ui="emotego" data-e="${x.e}">${avHTML(side, x.e)}<span>${x.label}</span></button>`).join('')}</div>` : '';
+      icon = mine
+        ? `<button type="button" class="pav-wrap mine" data-ui="emote" aria-label="傳表情給對方">${avHTML(side, e)}<span class="pav-badge">${icon}</span></button>${pick}`
+        : `<span class="pav-wrap">${avHTML(side, e)}<span class="pav-badge">${icon}</span></span>`;
+    }
     return `<div class="pchip ${act.includes(side) ? 'turn' : ''} ${p && !online ? 'offline' : ''}">${tag}${icon}
       <div><div class="pname">${who}</div><div class="pmeta">${meta}${p && !online ? ' · 離線' : ''}</div></div>
       <div class="pbig">${big}</div></div>`;
   }).join('');
-  $('players').innerHTML = html;
+  setHTML($('players'), html);
+  // 表情換了 → 頭像跳一下
+  ui.avShown = ui.avShown || {};
+  [0, 1].forEach(side => {
+    const key = `${doc.uid}:${avatarOf(side)}:${moods[side]}`;
+    if (ui.avShown[side] && ui.avShown[side] !== key) FX.once(document.querySelectorAll('#players .pchip')[side]?.querySelector('.pav-wrap .pav'), 'pav-pop', 450);
+    ui.avShown[side] = key;
+  });
+}
+
+/* ---------- 角色頭像（Happy／Lucky／電腦）與互傳表情 ---------- */
+const AV_SRC = { happy: 'assets/game-avatars/happy.webp', lucky: 'assets/game-avatars/lucky.webp', robot: 'assets/game-avatars/robot.webp' };
+const EMO = { wait: 0, think: 1, smug: 2, sad: 3, win: 4 };
+const EMOTES = [{ e: 'wait', label: '等你喔' }, { e: 'think', label: '嗯…' }, { e: 'smug', label: '哼哼' }, { e: 'sad', label: '嗚嗚' }, { e: 'win', label: '耶！' }];
+// H＝Happy、L＝Lucky、電腦＝小機器人
+function avatarOf(side) {
+  const p = doc && doc.players[side];
+  if (!p) return null;
+  if (p.id === 'cpu') return 'robot';
+  return p.name === 'L' ? 'lucky' : 'happy';
+}
+function finalMood(side, s) {
+  const w = winnerSideOf(s);
+  return w === -1 ? 'wait' : w === side ? 'win' : 'sad';
+}
+function moodOf(side, s) {
+  const m = ui.mood && ui.mood[side];
+  if (m && m.uid === doc.uid && m.until > Date.now()) return m.e;
+  if (s.phase === 'over' || (s.game === 'cards' && s.phase === 'between')) return finalMood(side, s);
+  if (s.phase === 'reveal') return 'think';
+  return activeSides(s).includes(side) ? 'think' : 'wait';
+}
+function setMood(side, e, ms = 2600) {
+  ui.mood = ui.mood || {}; ui.moodT = ui.moodT || {};
+  ui.mood[side] = { e, until: Date.now() + ms, uid: doc.uid };
+  clearTimeout(ui.moodT[side]);
+  ui.moodT[side] = setTimeout(() => { if (doc) renderPlayers(doc.state); }, ms + 30);
+}
+function avHTML(side, e, cls = '') {
+  const a = avatarOf(side);
+  if (!a) return '';
+  return `<span class="pav e-${e} ${cls}" style="background-image:url(${AV_SRC[a]});background-position:${EMO[e] * 25}% 0;border-color:var(--p${side})"></span>`;
+}
+function sendEmote(e) {
+  ui.emoteOpen = false;
+  if (!EMO.hasOwnProperty(e) || me.side < 0 || me.spectator) return;
+  const now = Date.now();
+  if (now - (ui.lastEmote || 0) < 1500) { toast('慢一點，等一下再傳'); renderPlayers(doc.state); return; }
+  ui.lastEmote = now;
+  if (conn && conn.emote) conn.emote(e);
+  showEmote(me.side, e);
+}
+function onEmote(fromId, e) {
+  if (!doc || !EMO.hasOwnProperty(e)) return;
+  const side = doc.players.findIndex(p => p && p.id === fromId);
+  if (side >= 0) showEmote(side, e);
+}
+// 在那個玩家的名牌下面跳出大頭像＋一句話
+function showEmote(side, e) {
+  setMood(side, e, 3200);
+  renderPlayers(doc.state);
+  const chip = document.querySelectorAll('#players .pchip')[side];
+  if (!chip) return;
+  document.querySelectorAll(`.emote-pop[data-side="${side}"]`).forEach(x => x.remove());
+  const r = chip.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'emote-pop';
+  el.dataset.side = side;
+  el.style.left = `${r.left + r.width / 2}px`;
+  el.style.top = `${r.bottom + 8}px`;
+  el.innerHTML = `${avHTML(side, e)}<span class="ep-label">${(EMOTES.find(x => x.e === e) || {}).label || ''}</span>`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2700);
+  SFX.play('emote');
+  if (side !== me.side && navigator.vibrate) navigator.vibrate(20);
 }
 
 function tickTimer() {
@@ -542,6 +631,7 @@ function renderResult(s) {
   const wait = (ui.holdUntil || 0) - Date.now();
   if (wait > 0) { box.hidden = true; clearTimeout(ui.holdT); ui.holdT = setTimeout(render, wait + 20); return; }
   box.hidden = false;
+  $('rAvs').innerHTML = [0, 1].map(side => avHTML(side, finalMood(side, s))).join('<span class="r-vs">vs</span>');
   $('rematchBtn').textContent = between ? '下一局' : '再來一局';
   if (s.game === 'cards') { renderCardsResult(s, between); return; }
   let winSide = -1;
@@ -1254,6 +1344,24 @@ function resultFx(s) {
   }
 }
 
+// 局面事件 → 角色表情（吃子、拆牆、圈地、一次拿下 3 格）
+function moodFx(prev, s) {
+  const happy = (side, ms) => { setMood(side, 'smug', ms); setMood(1 - side, 'sad', ms); };
+  if (s.game === 'cards') {
+    if (s.last && s.last !== prev.last && s.last.cap && s.turnNo !== prev.turnNo) happy(s.last.side);
+  } else if (s.game === 'wall') {
+    const broke = Object.keys(prev.walls).some(k => !s.walls[k]);
+    if (broke) setMood(prev.turn, 'smug');
+    const pt = wallTints(prev), ct = wallTints(s), got = [0, 0];
+    ct.forEach((o, i) => { if (o >= 0 && pt[i] !== o) got[o]++; });
+    if (got[0] !== got[1] && Math.max(...got) >= 3) happy(got[0] > got[1] ? 0 : 1, 3000);
+  } else if (s.history.length > prev.history.length && s.last && s.last.res) {
+    const n = [0, 0];
+    s.last.res.forEach(x => { n[G.sideOfColor(s, x.win)]++; });
+    if (n[0] === 3 || n[1] === 3) setTimeout(() => { if (doc && doc.state === s) { happy(n[0] === 3 ? 0 : 1); renderPlayers(s); } }, REVEAL_LEAD + REVEAL_STEP * 3);
+  }
+  renderPlayers(s);
+}
 function playFx(prev, s, snap, myTurn, wasMyTurn) {
   if (s.game !== prev.game) return;
   if (myTurn && !wasMyTurn && s.phase !== 'over' && s.phase !== 'between') {
@@ -1263,6 +1371,7 @@ function playFx(prev, s, snap, myTurn, wasMyTurn) {
   if (s.game === 'wall') fxWall(prev, s, snap);
   else if (s.game === 'gomoku') fxGomoku(prev, s);
   else fxCards(prev, s, snap);
+  if (!ended(prev, s)) moodFx(prev, s);
   if (ended(prev, s)) setTimeout(() => { if (doc && doc.state === s) resultFx(s); }, Math.max(0, (ui.holdUntil || 0) - Date.now()));
   const big = document.querySelectorAll('.pchip .pbig');
   if (s.game === 'cards') [0, 1].forEach(x => { if (s.wins[x] !== prev.wins[x]) FX.once(big[x], 'fx-bump', 700, 500); });
@@ -1425,6 +1534,8 @@ function onControl(e) {
   if (!b || !doc) return;
   const s = doc.state;
   switch (b.dataset.ui) {
+    case 'emote': ui.emoteOpen = !ui.emoteOpen; SFX.play('tap'); renderPlayers(s); break;
+    case 'emotego': sendEmote(b.dataset.e); break;
     case 'dobreak': {
       const p = ui.pend; if (p && !p.brk) break;
       ui.pend = null; ui.sel = -1;
@@ -1455,6 +1566,12 @@ function init() {
     if (doc.state.game === 'wall') onWallTap(e); else if (doc.state.game === 'cards') onCardsTap(e); else onGomokuTap(e);
   });
   $('controls').addEventListener('click', onControl);
+  $('players').addEventListener('click', onControl);
+  // 點其他地方關掉表情選單
+  document.addEventListener('click', e => {
+    if (!e.target.isConnected) return;   // 剛剛重畫掉的元素（例如點頭像打開選單）
+    if (ui.emoteOpen && !e.target.closest('#players') && doc) { ui.emoteOpen = false; renderPlayers(doc.state); }
+  });
   $('inviteBtn').addEventListener('click', invite);
   const paintSound = () => { $('soundBtn').textContent = SFX.enabled ? '🔊' : '🔇'; $('soundBtn').classList.toggle('off', !SFX.enabled); };
   $('soundBtn').addEventListener('click', () => { SFX.setEnabled(!SFX.enabled); paintSound(); toast(SFX.enabled ? '音效開啟' : '音效關閉'); });
