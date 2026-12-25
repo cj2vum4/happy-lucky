@@ -33,7 +33,7 @@ function randBetween(a, b) { return a + Math.random() * (b - a); }
 /* ── 1) 景點卡片 ─────────────────────────────────────────── */
 function renderSpots(trip) {
   const list = document.getElementById('spotList');
-  if (!list || !trip.spots) return;
+  if (!list || !(trip.spots || []).length) return;
   list.innerHTML = trip.spots.map(s => {
     const [text, cls] = BADGE[s.category] || ['景點', 'badge-out'];
     return `
@@ -240,7 +240,9 @@ async function setupExpenseReviews(trip) {
   }
 
   try {
-    items = (await R.fetchExpenses(trip.startDate, trip.endDate || trip.startDate)).map(R.entryItem);
+    items = (await R.fetchExpenses(trip.startDate, trip.endDate || trip.startDate))
+      .filter(e => !trip.dates || trip.dates.includes(e.date)) // 日期不連續的旅程只算 dates 列出的那幾天
+      .map(R.entryItem);
     renderLedgerBudget(items);
     group(await R.fetchByKeys([...new Set(items.map(x => x.key))]));
     renderList();

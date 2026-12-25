@@ -1559,6 +1559,13 @@ const TRIP_GEO = {
   'hilai-2026':       { lat: 25.05537, lng: 121.61760, color: '#C9A227' },
   'hsinchu-miaoli-2026': { lat: 24.38822, lng: 120.78199, color: '#B5654A' },
   'tainan-2026':      { lat: 22.99979, lng: 120.16213, color: '#C49A3C' },
+  'taichung-2026':    { lat: 24.16265, lng: 120.64030, color: '#4F8A5B' },
+  'fireworks-2026':   { lat: 23.45170, lng: 120.13900, color: '#6C6BC0' },
+  'dadaocheng-20260802': { lat: 25.05680, lng: 121.50760, color: '#D9734E' },
+  'cinderella-20260822': { lat: 25.08470, lng: 121.52470, color: '#5B9BD0' },
+  'autumnout-20261011':  { lat: 25.01200, lng: 121.53000, color: '#C2703D' },
+  'geminids-20261213':  { lat: 25.16100, lng: 121.70800, color: '#4A6FA5' },
+  'taichung-nantou-2026': { lat: 24.13716, lng: 120.68687, color: '#5F9A7C' },
 };
 let tripMap, tripMarkers = [], tripMapLoading = false;
 
@@ -1640,9 +1647,7 @@ function setupTripMap() {
 function renderHome() {
   const totalTrips = TRIPS.length;
   const totalDays = TRIPS.reduce((sum, t) => {
-    const s = new Date(t.startDate);
-    const e = new Date(t.endDate);
-    return sum + Math.ceil((e - s) / 86400000) + 1;
+    return sum + tripDayCount(t);
   }, 0);
   const togetherDays = Math.floor((new Date() - new Date('2026-05-20T00:00:00')) / 86400000) + 1;
 
@@ -1678,11 +1683,24 @@ function renderHome() {
     : `<div class="empty-state"><div class="icon">📷</div><h4>還沒有回憶</h4><p>旅行結束後把照片加進來吧</p></div>`;
 }
 
+// 日期不連續的旅程（例：煙火）在 trips.json 用 dates 列出實際日期；沒有 dates 就是 startDate–endDate 連續
+function tripHasDate(t, dateStr) {
+  if (t.dates) return t.dates.includes(dateStr);
+  return !!t.startDate && !!t.endDate && dateStr >= t.startDate && dateStr <= t.endDate;
+}
+function tripDayCount(t) {
+  return t.dates ? t.dates.length : Math.round((new Date(t.endDate) - new Date(t.startDate)) / 86400000) + 1;
+}
+const mdText = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+function tripRangeText(t) {
+  return t.dates ? `${t.startDate.slice(0, 4)}年 ${t.dates.map(mdText).join('・')}` : formatDateRange(t.startDate, t.endDate);
+}
+
 function renderPastRow(trip) {
   const s = new Date(trip.startDate);
   const e = new Date(trip.endDate);
   const sameDay = trip.startDate === trip.endDate;
-  const dateText = sameDay
+  const dateText = trip.dates ? `${mdText(trip.startDate)}起` : sameDay
     ? `${s.getMonth()+1}/${s.getDate()}`
     : `${s.getMonth()+1}/${s.getDate()}–${e.getDate()}`;
   return `
@@ -1699,7 +1717,7 @@ function renderPastRow(trip) {
 function renderDoneTrip(trip) {
   const s = new Date(trip.startDate + 'T00:00:00');
   const e = new Date(trip.endDate + 'T00:00:00');
-  const days = Math.round((e - s) / 86400000) + 1;
+  const days = tripDayCount(trip);
   const spots = (trip.spots || []).map(x => x.name);
   const intro = [(trip.tags || []).join('・'), spots.length ? '去了 ' + spots.slice(0, 3).join('、') + (spots.length > 3 ? ` 等 ${spots.length} 處` : '') : '']
     .filter(Boolean).join('｜');
@@ -1709,7 +1727,7 @@ function renderDoneTrip(trip) {
       <div class="dt-date"><b>${s.getMonth() + 1}/${s.getDate()}</b><span>${s.getFullYear()}</span></div>
       <div class="dt-body">
         <div class="dt-title">${escHtml(trip.title)}</div>
-        <div class="dt-meta">📍 ${escHtml(trip.destination)}・${days === 1 ? '一日' : days + '天' + (days - 1) + '夜'}${photos ? `・📷 ${photos}` : ''}</div>
+        <div class="dt-meta">📍 ${escHtml(trip.destination)}・${trip.dates ? `共 ${days} 天` : days === 1 ? '一日' : days + '天' + (days - 1) + '夜'}${photos ? `・📷 ${photos}` : ''}</div>
         <div class="dt-intro">${escHtml(intro)}</div>
       </div>
       <a class="dt-go" href="${trip.file}">進入 →</a>
@@ -1727,7 +1745,7 @@ function renderAlbumBlock(trip) {
     <div class="album-block">
       <div class="album-trip-label">
         <span class="album-trip-name">${trip.title}</span>
-        <span class="album-trip-date">${formatDateRange(trip.startDate, trip.endDate)}</span>
+        <span class="album-trip-date">${tripRangeText(trip)}</span>
       </div>
       <div class="strip-outer">
         <div class="strip-inner">${items}</div>
@@ -1755,7 +1773,7 @@ function renderTripCard(trip) {
     <a class="trip-card" href="${trip.file}">
       <div class="stamp ${trip.status}">${statusText}</div>
       <h3>${trip.title}</h3>
-      <div class="trip-date">${formatDateRange(trip.startDate, trip.endDate)} · ${trip.people}人</div>
+      <div class="trip-date">${tripRangeText(trip)} · ${trip.people}人</div>
       <div class="trip-meta">
         ${(trip.tags || []).map(t => `<span class="meta-tag">${t}</span>`).join('')}
         <span class="meta-tag green">${trip.destination}</span>
@@ -1798,8 +1816,8 @@ function renderCalendar() {
 
     if (trip) {
       // 🎯 有活動 → 變成按鈕
-      const isStart = trip.startDate === dateStr;
-      const isEnd = trip.endDate === dateStr;
+      const isStart = !!trip.dates || trip.startDate === dateStr;
+      const isEnd = !!trip.dates || trip.endDate === dateStr;
       const classes = ['day-button'];
       if (isStart) classes.push('trip-start');
       if (isEnd) classes.push('trip-end');
@@ -1828,7 +1846,9 @@ function renderCalendar() {
 }
 
 function renderMonthTrips() {
+  const monthKey = ymd(new Date(currentYear, currentMonth, 1)).slice(0, 7);
   const monthTrips = TRIPS.filter(t => {
+    if (t.dates) return t.dates.some(d => d.startsWith(monthKey));
     const start = new Date(t.startDate);
     const end = new Date(t.endDate);
     // 旅行任何一天落在本月就算
@@ -1855,7 +1875,9 @@ function renderMonthTrips() {
     const s = new Date(trip.startDate);
     const e = new Date(trip.endDate);
     const sameDay = trip.startDate === trip.endDate;
-    const dateText = sameDay
+    const dateText = trip.dates
+      ? trip.dates.filter(d => d.startsWith(monthKey)).map(mdText).join('、')
+      : sameDay
       ? `${s.getMonth()+1}/${s.getDate()}`
       : `${s.getMonth()+1}/${s.getDate()}-${e.getDate()}`;
 
@@ -1877,7 +1899,7 @@ function ymd(d) {
 }
 
 function findTripOnDate(dateStr) {
-  return TRIPS.find(t => dateStr >= t.startDate && dateStr <= t.endDate);
+  return TRIPS.find(t => tripHasDate(t, dateStr));
 }
 
 document.getElementById('prev-month').onclick = () => {
@@ -1963,7 +1985,7 @@ async function loadUserFoodSpots() {
       const it = HLReviews.entryItem(e);
       if (!it.isSpot || !it.hasName || seen.has(it.name)) continue;
       seen.add(it.name);
-      const trip = TRIPS.find(t => t.startDate && t.endDate && e.date >= t.startDate && e.date <= t.endDate);
+      const trip = TRIPS.find(t => tripHasDate(t, e.date));
       const d = new Date(e.date + 'T00:00:00');
       userFoodSpots.push({
         name: it.name, key: it.key, category: it.category, emoji: it.emoji, noMap: !it.hasName,

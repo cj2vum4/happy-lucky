@@ -84,6 +84,7 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 - `trips.json`：**景點（spots）與照片（photos）的唯一資料來源**，旅程頁的景點卡片與照片牆都由它產生，不要再把景點寫死在 HTML 裡
 - `itemPrefix` + spot name = 舊版景點評分 key（已停用，查詢頁不再顯示；資料仍留在 trip_reviews）
 - 新增旅程：trips.json 加一筆（含 id/itemPrefix/spots/photos）＋建立行程頁 HTML（referencing 南投頁的結構），頁尾 `window.TRIP_ID` 填 trips.json 的 id
+- 日期不連續的旅程（例：`fireworks-2026`）加 `dates: ["YYYY-MM-DD", …]`，startDate／endDate 填第一天與最後一天；行事曆、天數、記帳連動都只算 `dates` 列出的日期（index.html 的 `tripHasDate()`、`trip-page.js`）
 - 例外：`20260520/260520天使仙境.html` 是舊格式紀念頁，不吃共用模組，維持原樣
 
 ## 想去清單（index.html「想去」分頁）
