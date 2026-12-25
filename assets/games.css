@@ -365,3 +365,63 @@ button { font-family: inherit; color: inherit; }
 .kbadge { position: absolute; top: -8px; left: 50%; transform: translateX(-50%); font-size: 9.5px; background: var(--coffee); color: #fff; padding: 0 5px; border-radius: 7px; white-space: nowrap; line-height: 15px; z-index: 1; }
 .kcard.cur .kbadge { background: var(--pea-dark); }
 .karrange { display: flex; gap: 6px; justify-content: center; width: 100%; padding-top: 8px; }
+
+/* ---------- 動畫（game-fx.js；手繪風） ---------- */
+.sound-btn { min-width: 38px; }
+.sound-btn.off { opacity: .55; }
+.fx-p { position: absolute; z-index: 8; pointer-events: none; border-radius: 2px; }
+.fx-chip { border-radius: 40% 10% 45% 15%; }
+.fx-brick { border-radius: 2px; box-shadow: inset 0 -1px 0 rgba(0,0,0,.25); }
+.fx-ink { border-radius: 50% 40% 55% 45%; }
+.fx-spark { border-radius: 50%; }
+.fx-ring { position: absolute; z-index: 7; pointer-events: none; border: 3px solid; border-radius: 48% 52% 45% 55% / 55% 45% 52% 48%; }
+.fx-ghost { z-index: 9 !important; }
+.fx-inkline { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 6; overflow: visible; }
+.fx-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 200; overflow: hidden; }
+.fx-confetti i { position: absolute; display: block; }
+
+/* 輪到你：棋盤外框暈一下 */
+.board-wrap.fx-myturn .board { animation: fxMyTurn .9s ease; }
+@keyframes fxMyTurn { 0% { box-shadow: 0 0 0 0 rgba(232,135,158,.0); } 35% { box-shadow: 0 0 0 7px rgba(232,135,158,.45); } 100% { box-shadow: 0 0 0 14px rgba(232,135,158,0); } }
+
+/* 計時快到：倒數條心跳 */
+.timer.low .timer-fill { animation: fxBeat .9s ease-in-out infinite; }
+@keyframes fxBeat { 0%, 100% { filter: none; } 15% { filter: brightness(1.18) saturate(1.3); } 30% { filter: none; } 45% { filter: brightness(1.1); } }
+
+.fx-pop { animation: fxPop .42s cubic-bezier(.3,1.6,.5,1) var(--fx-delay, 0ms) both; }
+@keyframes fxPop { from { transform: scale(.2) rotate(-12deg); opacity: 0; } to { transform: scale(1) rotate(0); opacity: 1; } }
+.fx-bump { animation: fxBump .6s ease var(--fx-delay, 0ms); display: inline-block; }
+@keyframes fxBump { 0% { transform: scale(1); } 30% { transform: scale(1.45) rotate(-6deg); color: var(--pea-dark); } 60% { transform: scale(.92) rotate(3deg); } 100% { transform: scale(1); } }
+.fx-shake { animation: fxShake .5s ease !important; }
+@keyframes fxShake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-8px) rotate(-1.5deg); } 40% { transform: translateX(7px) rotate(1deg); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+.fx-in { animation: fxIn .38s cubic-bezier(.2,1.4,.5,1) both; }
+@keyframes fxIn { from { transform: translateY(26px) rotate(-14deg) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 圍牆地盤：牆從地上長出來、圈地像水波染開 */
+.wwall.fx-grow-h { animation: fxGrowH .38s cubic-bezier(.3,1.5,.5,1) both; transform-origin: center; }
+.wwall.fx-grow-v { animation: fxGrowV .38s cubic-bezier(.3,1.5,.5,1) both; transform-origin: center; }
+@keyframes fxGrowH { from { transform: scaleX(.05) scaleY(2.2); opacity: .4; } 70% { transform: scaleX(1.06) scaleY(.85); } to { transform: none; opacity: 1; } }
+@keyframes fxGrowV { from { transform: scaleY(.05) scaleX(2.2); opacity: .4; } 70% { transform: scaleY(1.06) scaleX(.85); } to { transform: none; opacity: 1; } }
+.wcell.fx-fill { animation: fxFill .6s ease var(--fx-delay, 0ms) both; }
+@keyframes fxFill { 0% { opacity: 0; transform: scale(.3); border-radius: 50%; } 60% { opacity: 1; transform: scale(1.08); border-radius: 35%; } 100% { opacity: 1; transform: none; } }
+.wpiece.fx-pop { animation: fxPop .42s cubic-bezier(.3,1.6,.5,1) both; }
+
+/* 押注五子：開獎一格一格落下、結果一行一行出現 */
+.gstone.fx-drop { animation: fxDrop .45s cubic-bezier(.3,1.4,.5,1) both; }
+@keyframes fxDrop { 0% { transform: translateY(-38px) scale(1.5); opacity: 0; } 60% { transform: translateY(2px) scale(.94); opacity: 1; } 100% { transform: none; opacity: 1; } }
+.gmark.fx-pop { animation: fxPop .4s cubic-bezier(.3,1.6,.5,1) var(--fx-delay, 0ms) both; }
+.rv-line { display: block; }
+.rv-line.fx-drop { animation: fxLine .4s ease both; }
+@keyframes fxLine { from { transform: translateX(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
+.flag.fx-bump { display: inline-block; }
+
+/* 排卡王棋：翻牌 */
+.kcard.fx-flip { animation: fxFlip .55s ease var(--fx-delay, 0ms) both; }
+@keyframes fxFlip { 0% { transform: perspective(300px) rotateY(180deg); filter: brightness(.7); } 50% { transform: perspective(300px) rotateY(90deg); filter: brightness(.85); } 100% { transform: perspective(300px) rotateY(0); filter: none; } }
+.pchip .pbig.fx-bump { display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-pop, .fx-bump, .fx-in, .fx-shake, .wwall.fx-grow-h, .wwall.fx-grow-v, .wcell.fx-fill, .kcard.fx-flip, .board-wrap.fx-myturn .board, .timer.low .timer-fill { animation: fxFade .25s ease both !important; }
+  .gstone.fx-drop, .rv-line.fx-drop { animation-name: fxFade !important; animation-duration: .3s !important; }
+  @keyframes fxFade { from { opacity: 0; } to { opacity: 1; } }
+}

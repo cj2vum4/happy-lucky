@@ -8,7 +8,7 @@
 (function (root) {
 'use strict';
 
-const VERSION = '2026-12-25.1';
+const VERSION = '2026-12-25.2';
 
 const WallAI = (() => {
   const N = 7, CELLS = N * N;

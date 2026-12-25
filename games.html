@@ -110,6 +110,7 @@
       <div class="room-bar">
         <span class="room-code" id="roomCode"></span>
         <span class="conn" id="connDot" title="連線狀態"></span>
+        <button type="button" class="btn small ghost sound-btn" id="soundBtn" aria-label="音效開關">🔊</button>
         <button type="button" class="btn small" id="inviteBtn">邀請</button>
         <button type="button" class="btn small ghost" id="leaveBtn">離開</button>
       </div>
@@ -309,7 +310,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-25.1';
+window.GAME_BUILD = '2026-12-25.2';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();
@@ -325,7 +326,7 @@ window.HLGameForceUpdate = async function () {
   location.reload();
 };
 window.HLGameBuildGuard = function (uiVersion) {
-  const got = [window.HLGameRules && window.HLGameRules.VERSION, window.HLGameNet && window.HLGameNet.VERSION, window.HLGameAI && window.HLGameAI.VERSION, uiVersion];
+  const got = [window.HLGameRules && window.HLGameRules.VERSION, window.HLGameNet && window.HLGameNet.VERSION, window.HLGameAI && window.HLGameAI.VERSION, window.HLGameFX && window.HLGameFX.VERSION, uiVersion];
   if (got.every(v => v === window.GAME_BUILD)) return true;
   const tried = sessionStorage.getItem('hl-game-build-retry');
   if (tried !== window.GAME_BUILD) {
@@ -340,6 +341,7 @@ window.HLGameBuildGuard = function (uiVersion) {
 <script src="assets/game-rules.js"></script>
 <script src="assets/game-net.js"></script>
 <script src="assets/game-ai.js"></script>
+<script src="assets/game-fx.js"></script>
 <script src="assets/games-ui.js"></script>
 </body>
 </html>

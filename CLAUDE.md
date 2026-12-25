@@ -118,7 +118,8 @@ git remote set-url origin "http://local_proxy@127.0.0.1:43657/git/cj2vum4/happy-
 - 房主 state 存 localStorage（`hl-game-doc:{game}:{房號}`），重新整理可回房間；對手離線時計時暫停
 - 押注五子的暗標是 commit-reveal：先送 `sha256(出價:salt)`，雙方都送出後才公開，由房主驗證雜湊
 - 名稱、畫面皆為自製，不使用節目名稱／logo／美術
-- **版本號必須同步**：改任何遊戲檔案時，`game-rules.js` 的 `VERSION`、`game-net.js` 的 `VERSION`、`game-ai.js` 的 `VERSION`、`games-ui.js` 的 `UI_VERSION`、`games.html` 的 `window.GAME_BUILD` 五個要改成同一個新值（再加 sw.js 版本號）。頁面發現腳本版本不一致會自動清快取重載；連線時雙方版本不同會顯示「更新」按鈕
+- **版本號必須同步**：改任何遊戲檔案時，`game-rules.js` 的 `VERSION`、`game-net.js` 的 `VERSION`、`game-ai.js` 的 `VERSION`、`game-fx.js` 的 `VERSION`、`games-ui.js` 的 `UI_VERSION`、`games.html` 的 `window.GAME_BUILD` 六個要改成同一個新值（再加 sw.js 版本號）。頁面發現腳本版本不一致會自動清快取重載；連線時雙方版本不同會顯示「更新」按鈕
+- 動畫與音效（2026-12，第一層：純程式、手繪風、不用 Higgsfield 素材）：`assets/game-fx.js`（`window.HLGameFX`：FLIP 移動、粒子、墨圈、手繪墨線、紙片彩帶、數字跳動；`sfx` 用 Web Audio 即時合成，不需要音檔，開關存 `localStorage['hl-game-sound']`，房間列有 🔊 按鈕）。`games-ui.js` 的 `render()` 重畫前 `FX.snapshot()`、重畫後跟上一個 state 比較 `playFx(prev, s)`：兩支手機各自播，**不改連線格式**；第一次畫或重新整理不重播。棋子要能滑動就要有穩定的 `data-fxk`（圍牆地盤用棋子索引、排卡王棋用 `pieces[].id`，`Cards.startPieces` 有給 id）；棋盤一律用 `setHTML`（內容沒變就不重畫，才不會打斷動畫）。押注五子開獎一格一格落下（`REVEAL_LEAD`／`REVEAL_STEP`，重畫時用負的 animation-delay 接續），電腦等開獎動畫播完才出手；最後一步的動畫播完才跳結果（`ui.holdUntil`）。`prefers-reduced-motion` 時只淡入
 - sw.js 對 script／style 用網路優先（2026-12 起），避免兩支手機跑不同版本的程式
 
 ## Service worker 注意

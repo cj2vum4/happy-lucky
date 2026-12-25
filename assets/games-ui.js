@@ -2,12 +2,14 @@
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-25.1';
+const UI_VERSION = '2026-12-25.2';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
 const Net = window.HLGameNet;
 const W = R.wall, G = R.gomoku, K = R.cards;
+const FX = window.HLGameFX, SFX = FX.sfx;
+const fx = { uid: null, prev: null, myTurn: false, cardSig: {} };
 const $ = id => document.getElementById(id);
 const NAME_KEY = 'hl-review-role';       // 與評論共用 H／L 角色
 const AI_LEVEL_KEY = 'hl-game-ai-level';
@@ -186,7 +188,7 @@ function enterRoom(g, room, role, initOpts) {
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `房號 ${room}`;
   $('roomCode').textContent = `房號 ${room}`;
-  $('board').innerHTML = '';
+  $('board').innerHTML = ''; $('board')._h = ''; $('controls')._h = '';
   $('players').innerHTML = '';
   $('controls').innerHTML = '';
   setHTML($('lastInfo'), '');
@@ -222,7 +224,7 @@ function enterLocal(g, initOpts, level, saved) {
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `跟電腦玩・${AI_LEVEL_NAMES[level]}`;
   $('roomCode').textContent = `電腦對戰・${AI_LEVEL_NAMES[level]}`;
-  $('board').innerHTML = '';
+  $('board').innerHTML = ''; $('board')._h = ''; $('controls')._h = '';
   $('players').innerHTML = '';
   $('controls').innerHTML = '';
   setHTML($('lastInfo'), '');
@@ -257,8 +259,10 @@ function connectLocal(opts) {
   const save = () => { try { localStorage.setItem(LOCAL_KEY(g), JSON.stringify({ ...d, thinking: false })); } catch {} };
   const emit = () => { if (!closed) opts.onDoc(d, { ...meInfo, deadline: 0, peers: [meInfo.id, 'cpu'] }); };
   const later = (fn, ms) => { const t = setTimeout(() => { timers = timers.filter(x => x !== t); if (!closed) fn(); }, ms); timers.push(t); };
+  let lastReveal = 0;
   function setState(next) {
     next.deadline = 0;
+    if (g === 'gomoku' && d.state && next.history && d.state.history && next.history.length > d.state.history.length) lastReveal = Date.now();
     d.state = next; d.seq++;
     save();
     emit();
@@ -338,7 +342,9 @@ function connectLocal(opts) {
       if (acts.length) later(step, 750);
       else { d.thinking = false; emit(); maybeThink(); }
     };
-    later(step, Math.max(0, 700 - (Date.now() - started)));
+    // 押注五子剛開獎：等開獎動畫播完再出手
+    const revealWait = g === 'gomoku' && lastReveal ? lastReveal + 2400 - Date.now() : 0;
+    later(step, Math.max(0, 700 - (Date.now() - started), revealWait));
   }
   function act(a) {
     if (closed) return;
@@ -446,11 +452,24 @@ function render() {
     if (myTurn && navigator.vibrate) navigator.vibrate(35);
   }
 
+  // 動畫：跟上一個 state 比較（同一局才比；第一次畫或重新整理不重播）
+  const prev = fx.uid === doc.uid && fx.prev !== s ? fx.prev : null;
+  const fresh = fx.uid !== doc.uid || fx.prev !== s;
+  if (prev) holdResult(prev, s);
+  const snap = FX.snapshot($('board'));
   renderPlayers(s);
   if (s.game === 'wall') renderWall(s, myTurn); else if (s.game === 'cards') renderCards(s, myTurn); else renderGomoku(s, myTurn);
   if (doc.local && doc.thinking && !myTurn && s.phase !== 'over') $('hint').innerHTML = '電腦思考中<span class="thinking-dots"></span>';
   renderResult(s);
   tickTimer();
+  if (fresh) {
+    const wasMyTurn = fx.myTurn;
+    fx.uid = doc.uid; fx.prev = s; fx.myTurn = myTurn;   // 先記下來：動畫裡可能會再呼叫 render()
+    if (prev) playFx(prev, s, snap, myTurn, wasMyTurn);
+    else fx.cardSig = {};
+    if (s.game === 'cards') cardsSig(s, !prev);
+  }
+  fx.myTurn = myTurn;
 }
 
 function renderPlayers(s) {
@@ -463,7 +482,7 @@ function renderPlayers(s) {
     if (s.game === 'wall') {
       icon = `<span class="ppiece"><i class="mini-sq" style="background:var(--p${side})"></i><i class="mini-ci" style="background:var(--p${side})"></i></span>`;
       meta = `${side === s.first ? '先手' : '後手'} · 拆牆 ${s.breaks[side]} 次`;
-      if (s.phase === 'over') big = `${s.result.pts[side]}<small style="font-size:11px">格</small>`;
+      if (s.phase === 'over') big = `<b class="fx-num" data-n="${s.result.pts[side]}">${s.result.pts[side]}</b><small style="font-size:11px">格</small>`;
       else {
         const sure = securedArea(s)[side];
         if (sure) big = `<small style="font-size:11px">已圈 </small>${sure}`;
@@ -508,6 +527,10 @@ function tickTimer() {
   const pen = doc.state.game === 'cards' && doc.state.step === 'penalty' ? `${nameOf(doc.state.turn)} 超時・${nameOf(doc.state.penaltyBy)} 代走 ` : '';
   $('timerText').textContent = doc.state.phase === 'reveal' ? '公開出價中…' : `${pen}${sec} 秒`;
   box.classList.toggle('low', sec <= 8);
+  if (sec !== ui.lastSec) {
+    ui.lastSec = sec;
+    if (sec <= 5 && sec > 0 && doc.state.phase !== 'reveal' && isMyTurn(doc.state)) SFX.play('tick');
+  }
 }
 setInterval(tickTimer, 200);
 
@@ -515,6 +538,9 @@ function renderResult(s) {
   const box = $('result');
   const between = s.game === 'cards' && s.phase === 'between';
   if ((s.phase !== 'over' && !between) || ui.viewBoard) { box.hidden = true; return; }
+  // 最後一步的動畫播完才跳結果
+  const wait = (ui.holdUntil || 0) - Date.now();
+  if (wait > 0) { box.hidden = true; clearTimeout(ui.holdT); ui.holdT = setTimeout(render, wait + 20); return; }
   box.hidden = false;
   $('rematchBtn').textContent = between ? '下一局' : '再來一局';
   if (s.game === 'cards') { renderCardsResult(s, between); return; }
@@ -603,8 +629,8 @@ function renderWall(s, myTurn) {
     const [kind, rest] = [k[0], k.slice(1)];
     const [r, c] = rest.split('_').map(Number);
     const t = Math.max(5, Math.round(cell * 0.13));
-    if (kind === 'h') return `<div class="wwall ${cls}" style="left:${c * cell - 2}px;top:${(r + 1) * cell - t / 2}px;width:${cell + 4}px;height:${t}px"></div>`;
-    return `<div class="wwall ${cls}" style="left:${(c + 1) * cell - t / 2}px;top:${r * cell - 2}px;width:${t}px;height:${cell + 4}px"></div>`;
+    if (kind === 'h') return `<div class="wwall ${cls}" data-wk="${k}" style="left:${c * cell - 2}px;top:${(r + 1) * cell - t / 2}px;width:${cell + 4}px;height:${t}px"></div>`;
+    return `<div class="wwall ${cls}" data-wk="${k}" style="left:${(c + 1) * cell - t / 2}px;top:${r * cell - 2}px;width:${t}px;height:${cell + 4}px"></div>`;
   };
   Object.entries(s.walls).forEach(([k, b]) => {
     const fresh = (last.wall === k && last.side !== me.side) || (s.cur && s.cur.wall === k);
@@ -632,7 +658,7 @@ function renderWall(s, myTurn) {
     const pickable = canPick && p.owner === me.side && W.movesFor(s, i).length > 0;
     const cls = `wpiece ${p.kind} o${p.owner}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}`;
     const label = esc(Array.from((doc.players[p.owner] || {}).name || '')[0] || '');   // 棋子上只放一個字（電腦 → 電）
-    parts.push(`<div class="${cls}" data-piece="${i}" style="left:${p.c * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.55)}px">${label}</div>`);
+    parts.push(`<div class="${cls}" data-piece="${i}" data-fxk="w${i}" style="left:${p.c * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.55)}px">${label}</div>`);
   });
 
   // 蓋牆位置
@@ -646,7 +672,7 @@ function renderWall(s, myTurn) {
       parts.push(`<div class="wslot ${k[0]}" data-slot="${k}" style="${style}"></div>`);
     });
   }
-  board.innerHTML = parts.join('');
+  setHTML(board, parts.join(''));
 
   // 提示
   const hint = $('hint');
@@ -731,6 +757,7 @@ function onWallTap(e) {
     if (s.step === 'move') {
       if (!W.movesFor(s, i).length) { toast('這顆棋子現在走不了'); return; }
       ui.sel = ui.sel === i ? -1 : i;
+      SFX.play('tap');
       render();
     }
     return;
@@ -802,10 +829,18 @@ function renderGomoku(s, myTurn) {
   const freshCells = s.cells ? [] : (s.last ? s.last.cells : []);
   const fresh = new Set(freshCells);
   const winLine = new Set(s.result && s.result.line ? s.result.line : []);
+  // 開獎動畫進行中：重畫時用負的 animation-delay 接續，不會因為重畫而跳掉
+  const rv = ui.reveal && ui.reveal.uid === doc.uid && s.last && ui.reveal.round === s.last.round && Date.now() < ui.reveal.end ? ui.reveal : null;
+  const dropStyle = i => {
+    if (!rv) return '';
+    const k = rv.cells.indexOf(i);
+    return k < 0 ? '' : `;animation-delay:${rv.t0 + REVEAL_LEAD + k * REVEAL_STEP - Date.now()}ms`;
+  };
   const ssz = Math.round(cell * 0.88);
   s.board.forEach((v, i) => {
     if (v < 0) return;
-    parts.push(`<div class="gstone ${v === 0 ? 'b' : 'w'}${fresh.has(i) ? ' fresh' : ''}${winLine.has(i) ? ' win' : ''}" style="${at(i, ssz)}"></div>`);
+    const dr = dropStyle(i);
+    parts.push(`<div class="gstone ${v === 0 ? 'b' : 'w'}${fresh.has(i) ? ' fresh' : ''}${winLine.has(i) ? ' win' : ''}${dr ? ' fx-drop' : ''}" data-gi="${i}" style="${at(i, ssz)}${dr}"></div>`);
   });
   const msz = Math.round(cell * 0.92);
   const fsz = Math.max(10, Math.round(cell * 0.5));
@@ -818,7 +853,7 @@ function renderGomoku(s, myTurn) {
     parts.push(`<div class="gmark preview" style="${at(i, msz)};font-size:${fsz}px">${k + 1}</div>`);
   });
   parts.push('<div class="gtap" data-gtap="1"></div>');
-  board.innerHTML = parts.join('');
+  setHTML(board, parts.join(''));
   board.dataset.cell = cell;
 
   // 提示與控制
@@ -885,12 +920,12 @@ function renderGomoku(s, myTurn) {
     return `　<small>你出 ${x.bids[myColor]}</small>`;
   };
   const winLabel = x => (myColor < 0 ? `${COLOR_NAMES[x.win]}得` : x.win === myColor ? '<b>你拿到</b>' : '對方拿到');
-  const cellLine = (x, k) => `${CIRCLED[k]} ${winLabel(x)}${myBidNote(x)}`;
+  const cellLine = (x, k) => `<span class="rv-line${rv ? ' fx-drop' : ''}"${rv ? ` style="animation-delay:${rv.t0 + REVEAL_LEAD + k * REVEAL_STEP - Date.now()}ms"` : ''}>${CIRCLED[k]} ${winLabel(x)}${myBidNote(x)}</span>`;
   if (s.cellRes && s.cellRes.length) {
     const doneLine = (x, k) => `${CIRCLED[k]} 已標${myBidNote(x)}`;
     setHTML($('lastInfo'), `<span>第 ${s.round} 回合・3 格標完才公布結果<br>${s.cellRes.map(doneLine).join('<br>')}</span>`);
   } else if (s.last) {
-    setHTML($('lastInfo'), `<span class="reveal">第 ${s.last.round} 回合結果<br>${s.last.res.map(cellLine).join('<br>')}</span>`);
+    setHTML($('lastInfo'), `<span class="reveal">第 ${s.last.round} 回合結果<br>${s.last.res.map(cellLine).join('')}</span>`);
   } else setHTML($('lastInfo'), '');
   const hb = $('historyBox');
   hb.hidden = !s.history.length;
@@ -1018,7 +1053,7 @@ function renderCards(s, myTurn) {
       });
     }
     const label = mine ? '你的卡' : `${esc(nameOf(side))}的卡`;
-    return `<div class="krail ${mine ? 'mine' : 'opp'}"><div class="krail-label" style="color:var(--p${side})">${label}</div><div class="krail-cards">${items.join('')}</div></div>`;
+    return `<div class="krail ${mine ? 'mine' : 'opp'}" data-side="${side}"><div class="krail-label" style="color:var(--p${side})">${label}</div><div class="krail-cards">${items.join('')}</div></div>`;
   };
 
   // ---- 棋盤 ----
@@ -1047,9 +1082,9 @@ function renderCards(s, myTurn) {
     const i = p.r * COLS + p.c;
     const pickable = ctrlSide >= 0 && p.side === ctrlSide && K.dests(s, ctrlSide, ctrlCard, p.r, p.c).length > 0;
     const cls = `kpiece o${p.side} ${p.k === 'K' ? 'king' : 'pawn'}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}${i === lastTo ? ' moved' : ''}`;
-    parts.push(`<div class="${cls}" data-kpiece="${p.r},${p.c}" style="left:${dc(p.c) * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.46)}px">${p.k === 'K' ? '王' : '兵'}</div>`);
+    parts.push(`<div class="${cls}" data-kpiece="${p.r},${p.c}"${p.id != null ? ` data-fxk="k${p.id}"` : ''} style="left:${dc(p.c) * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.46)}px">${p.k === 'K' ? '王' : '兵'}</div>`);
   });
-  board.innerHTML = `${rail(opp, false)}<div class="kboard" style="width:${W7}px;height:${H5}px">${parts.join('')}</div>${rail(viewMe, mySide >= 0)}`;
+  setHTML(board, `${rail(opp, false)}<div class="kboard" style="width:${W7}px;height:${H5}px">${parts.join('')}</div>${rail(viewMe, mySide >= 0)}`);
 
   // ---- 提示 ----
   const hint = $('hint');
@@ -1139,10 +1174,16 @@ function cardsOrderTap(card) {
   else if (ui.order.length < n) ui.order.push(card);
   else { toast(`已經排好 ${n} 張，點已選的卡可以取消`); return; }
   render();
+  if (k < 0) {
+    SFX.play('card');
+    const slot = document.querySelectorAll('.krail.mine .kcard.plan')[ui.order.length - 1];
+    FX.once(slot, 'fx-in', 400);
+  } else SFX.play('tap');
 }
 function cardsArrangeGo() {
   const s = doc.state;
   if (ui.order.length !== s.need[me.side]) return;
+  SFX.play('card');
   conn.act({ t: 'arrange', order: ui.order.slice() });
 }
 
@@ -1171,10 +1212,211 @@ function onCardsTap(e) {
   if (p && p.side === ctrlSide) {
     if (!K.dests(s, ctrlSide, card, r, c).length) { toast('這顆棋子用這張卡走不了'); return; }
     ui.sel = ui.sel === i ? -1 : i;
+    SFX.play('tap');
     render();
     return;
   }
   if (ui.sel >= 0) { ui.sel = -1; render(); }
+}
+
+
+/* ============================================================
+   動畫與音效（依 state 變化播放；兩支手機各自播，不需要同步）
+   ============================================================ */
+const REVEAL_LEAD = 450, REVEAL_STEP = 560;
+function winnerSideOf(s) {
+  if (s.game === 'wall') return s.result ? s.result.winner : -1;
+  if (s.game === 'cards') return s.phase === 'between' ? s.gameResult.winner : s.result.winner;
+  return !s.result || s.result.winner === -1 ? -1 : G.sideOfColor(s, s.result.winner);
+}
+const ended = (prev, s) => (s.phase === 'over' && prev.phase !== 'over') || (s.game === 'cards' && s.phase === 'between' && prev.phase !== 'between');
+// 結束前最後一步的動畫要多久（期間先不跳結果）
+function holdResult(prev, s) {
+  if (!ended(prev, s)) return;
+  let ms = 700;
+  if (s.game === 'gomoku' && s.history.length > prev.history.length) ms = REVEAL_LEAD + REVEAL_STEP * 3 + 900;
+  else if (s.game === 'wall') ms = 1000;
+  else if (s.game === 'cards') ms = 1150;
+  if (FX.reduced()) ms = Math.min(ms, 400);
+  ui.holdUntil = Date.now() + ms;
+}
+function resultFx(s) {
+  const w = winnerSideOf(s);
+  const watcher = me.spectator || me.side < 0;
+  const card = document.querySelector('.result-card');
+  if (w === -1) { SFX.play('draw'); return; }
+  if (watcher || w === me.side) {
+    SFX.play('win');
+    FX.confetti({ n: s.phase === 'between' ? 26 : 50 });
+  } else {
+    SFX.play('lose');
+    FX.once(card, 'fx-shake', 600);
+  }
+}
+
+function playFx(prev, s, snap, myTurn, wasMyTurn) {
+  if (s.game !== prev.game) return;
+  if (myTurn && !wasMyTurn && s.phase !== 'over' && s.phase !== 'between') {
+    FX.once(document.querySelector('.board-wrap'), 'fx-myturn', 900);
+    SFX.play('turn', 120);
+  }
+  if (s.game === 'wall') fxWall(prev, s, snap);
+  else if (s.game === 'gomoku') fxGomoku(prev, s);
+  else fxCards(prev, s, snap);
+  if (ended(prev, s)) setTimeout(() => { if (doc && doc.state === s) resultFx(s); }, Math.max(0, (ui.holdUntil || 0) - Date.now()));
+  const big = document.querySelectorAll('.pchip .pbig');
+  if (s.game === 'cards') [0, 1].forEach(x => { if (s.wins[x] !== prev.wins[x]) FX.once(big[x], 'fx-bump', 700, 500); });
+}
+
+/* ---- 圍牆地盤 ---- */
+function wallTints(s) {
+  const t = new Array(49).fill(-1);
+  if (s.phase === 'place') return t;
+  const sc = W.score(s);
+  const owners = {};
+  s.pieces.forEach(p => { const rid = sc.regionId[p.r * 7 + p.c]; (owners[rid] = owners[rid] || new Set()).add(p.owner); });
+  for (let i = 0; i < 49; i++) { const set = owners[sc.regionId[i]]; if (set && set.size === 1) t[i] = [...set][0]; }
+  return t;
+}
+function wallRoute(prev, s, i) {
+  const m = s.cur && s.cur.move && s.cur.move.i === i ? s.cur : s.last && s.last.move && s.last.move.i === i ? s.last : null;
+  if (!m || !m.move) return 'line';
+  const { from, to } = m.move;
+  if (from.r === to.r || from.c === to.c) return 'line';
+  const vEdges = [W.edgeKey(from.r, from.c, to.r, from.c), W.edgeKey(to.r, from.c, to.r, to.c)];
+  if (m.brk) return vEdges.includes(m.brk) ? 'L' : 'Lh';
+  const blocked = vEdges.some(k => prev.walls[k]) || prev.pieces.some(p => p.r === to.r && p.c === from.c);
+  return blocked ? 'Lh' : 'L';
+}
+function wallCenter(k, cell) {
+  const [r, c] = k.slice(1).split('_').map(Number);
+  return k[0] === 'h' ? { x: (c + 0.5) * cell, y: (r + 1) * cell, h: true } : { x: (c + 1) * cell, y: (r + 0.5) * cell, h: false };
+}
+function fxWall(prev, s, snap) {
+  const board = $('board');
+  const { cell } = boardPx(7);
+  // 擺放
+  if (s.pieces.length > prev.pieces.length) {
+    const el = board.querySelector(`[data-fxk="w${s.pieces.length - 1}"]`);
+    FX.once(el, 'fx-pop', 450);
+    SFX.play('place');
+    const p = s.pieces[s.pieces.length - 1];
+    FX.ring(board, (p.c + 0.5) * cell, (p.r + 0.5) * cell, cell * 0.45, `var(--p${p.owner})`);
+  }
+  // 移動（圓形走 L 型時沿著實際路線轉彎）
+  const moved = FX.flip(board, snap, { path: k => { const i = Number(k.slice(1)); const p = s.pieces[i]; return p && p.kind === 'ci' ? wallRoute(prev, s, i) : 'line'; } });
+  if (moved.length) { SFX.play('slide'); SFX.play('place', 300); }
+  // 拆牆
+  Object.keys(prev.walls).forEach(k => {
+    if (s.walls[k]) return;
+    const { x, y } = wallCenter(k, cell);
+    const col = prev.walls[k] === 1 ? ['#9b3550', '#c96b84', '#6b2238'] : ['#245a75', '#5d95b3', '#173d50'];
+    FX.burst(board, x, y, { n: 12, kind: 'brick', colors: col, spread: 34, size: 9 });
+    SFX.play('break');
+  });
+  // 蓋牆
+  Object.keys(s.walls).forEach(k => {
+    if (prev.walls[k]) return;
+    const el = board.querySelector(`.wwall:not(.broken)[data-wk="${k}"]`);
+    if (el) el.classList.add(wallCenter(k, cell).h ? 'fx-grow-h' : 'fx-grow-v');
+    const { x, y } = wallCenter(k, cell);
+    FX.burst(board, x, y, { n: 9, kind: 'chip', spread: 24, delay: 120 });
+    SFX.play('wall', 60);
+  });
+  // 圈地：新染色的格子從棋子那邊像水波一樣擴散
+  const pt = wallTints(prev), ct = wallTints(s);
+  let filled = 0;
+  ct.forEach((o, i) => {
+    if (o < 0 || pt[i] === o) return;
+    const r = Math.floor(i / 7), c = i % 7;
+    const d = Math.min(...s.pieces.filter(p => p.owner === o).map(p => Math.abs(p.r - r) + Math.abs(p.c - c)));
+    const el = board.querySelector(`[data-cell="${r},${c}"]`);
+    if (el) FX.once(el, 'fx-fill', 700, 150 + d * 60);
+    filled++;
+  });
+  if (filled) SFX.play('claim', 250);
+  if (s.phase === 'over' && prev.phase !== 'over') setTimeout(() => document.querySelectorAll('.pchip .fx-num').forEach(el => FX.countUp(el, Number(el.dataset.n), 900)), 300);
+}
+
+/* ---- 押注五子 ---- */
+function fxGomoku(prev, s) {
+  const board = $('board');
+  const cell = Number(board.dataset.cell) || boardPx(15).cell;
+  if (s.cells && !prev.cells) {
+    board.querySelectorAll('.gmark.offer').forEach((el, k) => { FX.once(el, 'fx-pop', 400, k * 140); SFX.play('mark', k * 140); });
+  } else if (s.cells && prev.cells && s.idx !== prev.idx) {
+    FX.once(board.querySelector('.gmark.offer.cur'), 'fx-pop', 400);
+    SFX.play('mark');
+  }
+  [0, 1].forEach(col => {
+    if (s.commits && prev.commits && s.commits[col] && !prev.commits[col]) {
+      SFX.play('chip');
+      FX.once(document.querySelectorAll('.controls .flag')[col], 'fx-bump', 500);
+    }
+  });
+  // 3 格標完：像開獎一樣一格一格放上棋子
+  if (s.history.length > prev.history.length && s.last) {
+    const t0 = Date.now();
+    ui.reveal = { uid: doc.uid, round: s.last.round, cells: s.last.cells.slice(), t0, end: t0 + REVEAL_LEAD + REVEAL_STEP * 3 + 400 };
+    SFX.play('drum');
+    s.last.cells.forEach((i, k) => SFX.play('stone', REVEAL_LEAD + k * REVEAL_STEP));
+    render();   // 套上 fx-drop（接續用的負 delay）
+    const at = i => ({ x: (i % 15 + 0.5) * cell, y: (Math.floor(i / 15) + 0.5) * cell });
+    s.last.cells.forEach((i, k) => setTimeout(() => {
+      const { x, y } = at(i);
+      FX.ring($('board'), x, y, cell * 0.7, s.board[i] === 0 ? '#333' : '#999');
+    }, REVEAL_LEAD + k * REVEAL_STEP + 120));
+    if (s.phase === 'over' && s.result && s.result.line) {
+      setTimeout(() => {
+        const line = s.result.line;
+        for (let j = 0; j + 4 < line.length; j += 5) {
+          const seg = line.slice(j, j + 5).map(at).sort((a, b) => a.x - b.x || a.y - b.y);
+          FX.inkLine($('board'), [seg[0], seg[4]], { color: '#C4527A', width: Math.max(5, cell * 0.28) });
+        }
+      }, REVEAL_LEAD + REVEAL_STEP * 3);
+    }
+  }
+}
+
+/* ---- 排卡王棋 ---- */
+// 每一方「翻開的那張」變了 → 翻牌動畫
+function cardsSig(s, silent) {
+  [0, 1].forEach(side => {
+    const sig = s.phase === 'play' && s.queue[side] && s.queue[side].length ? `${s.gameNo}:${(s.cycleUsed[side] || []).length}:${s.queue[side].length}:${s.queue[side][0] || ''}` : '';
+    if (sig && fx.cardSig[side] !== sig && !silent) {
+      const el = document.querySelector(`.krail[data-side="${side}"] .kcard.cur`);
+      FX.once(el, 'fx-flip', 600, 200);
+      SFX.play('flip', 220);
+    }
+    fx.cardSig[side] = sig;
+  });
+}
+function fxCards(prev, s, snap) {
+  const board = $('board');
+  const kb = board.querySelector('.kboard');
+  const { cell } = boardPx(K.COLS);
+  const last = s.last || {};
+  const jumpy = c => c === 'horse' || c === 'giraffe' || c === 'elephant';
+  const moved = FX.flip(board, snap, {
+    path: () => (jumpy(last.card) ? 'arc' : 'line'),
+    ghost: () => true
+  });
+  if (moved.length) {
+    if (jumpy(last.card)) SFX.play('jump'); else { SFX.play('slide'); SFX.play('place', 240); }
+    if (last.cap) SFX.play('capture', 260);
+  }
+  if (s.gameNo !== prev.gameNo) SFX.play('card');
+  const res = s.phase === 'between' || s.phase === 'over' ? (s.gameResult || s.games[s.games.length - 1]) : null;
+  if (res && prev.phase === 'play' && kb && last.to) {
+    const flip = me.side === 1;
+    const x = ((flip ? K.COLS - 1 - last.to.c : last.to.c) + 0.5) * cell, y = (last.to.r + 0.5) * cell;
+    setTimeout(() => {
+      FX.ring(kb, x, y, cell * 0.8, '#F2C14E');
+      FX.ring(kb, x, y, cell * 0.55, `var(--p${res.winner})`, 120);
+      FX.burst(kb, x, y, { n: 14, kind: 'spark', colors: ['#F2C14E', '#fff', '#E8879E'], spread: cell * 1.1, gravity: 0 });
+      if (res.reason === 'reach') SFX.play('throne');
+    }, 380);
+  }
 }
 
 /* ---------- 事件 ---------- */
@@ -1214,6 +1456,9 @@ function init() {
   });
   $('controls').addEventListener('click', onControl);
   $('inviteBtn').addEventListener('click', invite);
+  const paintSound = () => { $('soundBtn').textContent = SFX.enabled ? '🔊' : '🔇'; $('soundBtn').classList.toggle('off', !SFX.enabled); };
+  $('soundBtn').addEventListener('click', () => { SFX.setEnabled(!SFX.enabled); paintSound(); toast(SFX.enabled ? '音效開啟' : '音效關閉'); });
+  paintSound();
   $('waitInvite').addEventListener('click', invite);
   $('leaveBtn').addEventListener('click', () => {
     const playing = doc && doc.players[1] && doc.state.phase !== 'over';
