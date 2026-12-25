@@ -1,6 +1,6 @@
 /* ============================================================
    遊戲室電腦對手（純邏輯，不碰 DOM／網路；可在 node、Web Worker、頁面中執行）
-   - wall：圍牆地盤、gomoku：押注五子（在檔案後半）
+   - wall：圍牆地盤、gomoku：押注五子、cards：排卡王棋（在檔案後半）
    - wall.choose(state, side, opts) → { actions: [...], info }
        actions 依序交給 HLGameRules.wall.apply（擺放：[place]；移動階段：[move, wall?]）
      內部用快速的陣列表示法搜尋；走法產生與規則引擎一致（測試會逐一比對 movesFor）
@@ -8,7 +8,7 @@
 (function (root) {
 'use strict';
 
-const VERSION = '2026-12-21.1';
+const VERSION = '2026-12-25.1';
 
 const WallAI = (() => {
   const N = 7, CELLS = N * N;
@@ -774,7 +774,340 @@ const GomokuAI = (() => {
   return { choose, LEVELS, tune, _internal: { viewFor, oppRange, evalBoard, winCells, outcomeValues, analyse, plan } };
 })();
 
-const api = { VERSION, wall: WallAI, gomoku: GomokuAI };
+
+/* ============================================================
+   排卡王棋電腦對手
+   - 一律先 viewFor() 拿掉對方「還沒翻開」的卡（只留翻開的下一張、這輪用過哪些卡）
+   - 搜尋：negamax＋alpha-beta＋逐層加深；對方沒翻開的卡＝「剩下可能的卡任選一張」（往壞處想），
+     自己排完的卡用完之後＝「5 張任選」（之後重排時自己挑）
+   - 排卡：120 種排法先淺層評估，再對前幾名加深
+   ============================================================ */
+const CardsAI = (() => {
+  const ROWS = 5, COLS = 7, NC = ROWS * COLS;
+  const CARD_NAMES = ['rat', 'monkey', 'horse', 'elephant', 'giraffe'];
+  const CID = {}; CARD_NAMES.forEach((n, i) => { CID[n] = i; });
+  const ALL = 31;
+  const DELTAS = [
+    [[-1, 0], [1, 0], [0, -1], [0, 1]],
+    [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]],
+    [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]],
+    [[-1, -1], [-1, 1], [1, -1], [1, 1], [-2, -2], [-2, 2], [2, -2], [2, 2]],
+    [[-2, 0], [2, 0], [0, -2], [0, 2]]
+  ];
+  // DEST[card][cell] = 落點清單
+  const DEST = DELTAS.map(ds => {
+    const out = [];
+    for (let i = 0; i < NC; i++) {
+      const r = Math.floor(i / COLS), c = i % COLS, l = [];
+      ds.forEach(([dr, dc]) => { const nr = r + dr, nc = c + dc; if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) l.push(nr * COLS + nc); });
+      out.push(l);
+    }
+    return out;
+  });
+  // 任何一張卡能從 a 走到 b 嗎（用來估計威脅）
+  const ANY = new Uint8Array(NC * NC);
+  DEST.forEach(byCell => byCell.forEach((l, a) => l.forEach(b => { ANY[a * NC + b] = 1; })));
+  // 兩格之間「最少幾步」（5 張卡任選，用 BFS 預先算好）
+  const DIST = new Uint8Array(NC * NC).fill(99);
+  for (let a = 0; a < NC; a++) {
+    DIST[a * NC + a] = 0;
+    let fr = [a], d = 0;
+    while (fr.length) {
+      d++;
+      const nx = [];
+      fr.forEach(x => DEST.forEach(byCell => byCell[x].forEach(y => { if (DIST[a * NC + y] === 99) { DIST[a * NC + y] = d; nx.push(y); } })));
+      fr = nx;
+    }
+  }
+  const GOAL = [2 * COLS + 6, 2 * COLS + 0];      // side 0 的王要去 (2,6)；side 1 要去 (2,0)
+  const WIN = 100000;
+  // 格子值：0 空；side0：1 兵 2 王；side1：3 兵 4 王
+  const sideOf = v => (v === 0 ? -1 : v <= 2 ? 0 : 1);
+  const isKing = v => v === 2 || v === 4;
+
+  function Rules() { return (typeof module !== 'undefined' && module.exports ? require('./game-rules.js') : root.HLGameRules).cards; }
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  // 拿掉 side 看不到的資訊
+  function viewFor(state, side) {
+    const v = clone(state);
+    const opp = 1 - side;
+    if (v.phase === 'arrange') v.queue[opp] = [];
+    else {
+      const q = state.queue[opp] || [];
+      v.queue[opp] = q.length ? [q[0]].concat(new Array(q.length - 1).fill('?')) : [];
+    }
+    return v;
+  }
+
+  // 每一方的「出卡來源」：known（已知順序）→ restCount 張來自 restMask（順序不明）→ 之後 5 張任選
+  function sources(v, side) {
+    const opp = 1 - side;
+    const src = [null, null];
+    const mine = (v.queue[side] || []).map(x => CID[x]);
+    src[side] = { known: mine, restCount: 0, restMask: 0 };
+    const oq = v.queue[opp] || [];
+    if (v.phase === 'arrange') {
+      src[opp] = { known: [], restCount: opp === v.first ? 5 : 4, restMask: ALL };   // 開局：對方的卡全部不知道
+    } else if (!oq.length) {
+      src[opp] = { known: [], restCount: 0, restMask: 0 };     // 對方正在重排：之後 5 張任選
+    } else {
+      let mask = ALL;
+      (v.cycleUsed[opp] || []).forEach(x => { mask &= ~(1 << CID[x]); });
+      const q0 = CID[oq[0]];
+      mask &= ~(1 << q0);
+      src[opp] = { known: [q0], restCount: oq.length - 1, restMask: mask };
+    }
+    return src;
+  }
+
+  function boardOf(v) {
+    const b = new Int8Array(NC);
+    v.pieces.forEach(p => { b[p.r * COLS + p.c] = p.side === 0 ? (p.k === 'K' ? 2 : 1) : (p.k === 'K' ? 4 : 3); });
+    return b;
+  }
+
+  function evaluate(b, side) {
+    let sc = 0, k0 = -1, k1 = -1;
+    for (let i = 0; i < NC; i++) {
+      const v = b[i];
+      if (!v) continue;
+      if (v === 1) sc += 100; else if (v === 3) sc -= 100;
+      else if (v === 2) k0 = i; else k1 = i;
+    }
+    if (k0 < 0) return side === 0 ? -WIN : WIN;
+    if (k1 < 0) return side === 0 ? WIN : -WIN;
+    // 王離目標越近越好；對方王離我家越遠越好
+    const d0 = DIST[k0 * NC + GOAL[0]], d1 = DIST[k1 * NC + GOAL[1]];
+    sc += (d1 - d0) * 28;
+    // 王的安危：能一步碰到王的敵方棋子數；自己家（起始格）附近的敵我棋子
+    let att0 = 0, att1 = 0, def0 = 0, def1 = 0;
+    const home0 = GOAL[1], home1 = GOAL[0];
+    for (let i = 0; i < NC; i++) {
+      const v = b[i];
+      if (!v) continue;
+      if ((v === 3 || v === 4) && ANY[i * NC + k0]) att0++;
+      if (v === 1 || v === 2) { if (ANY[i * NC + k1]) att1++; }
+      if ((v === 1) && DIST[i * NC + home0] <= 1) def0++;
+      if ((v === 3) && DIST[i * NC + home1] <= 1) def1++;
+    }
+    sc += (att1 - att0) * 18 + (def0 - def1) * 10;
+    return side === 0 ? sc : -sc;
+  }
+
+  class Timeout extends Error {}
+
+  function makeSearch(src, deadline) {
+    let nodes = 0;
+    const check = () => { if ((++nodes & 1023) === 0 && deadline && Date.now() > deadline) throw new Timeout(); };
+    // 第 k 張（這一方在搜尋路徑上已用了 k 張）可能是哪些卡
+    function cardsFor(side, k, used) {
+      const s = src[side];
+      if (k < s.known.length) return [s.known[k]];
+      if (k < s.known.length + s.restCount) {
+        const m = s.restMask & ~used;
+        const out = [];
+        for (let c = 0; c < 5; c++) if (m & (1 << c)) out.push(c);
+        if (out.length) return out;
+      }
+      return [0, 1, 2, 3, 4];
+    }
+    function genMoves(b, side, card) {
+      const out = [];
+      const lo = side === 0 ? 1 : 3, hi = lo + 1;
+      for (let i = 0; i < NC; i++) {
+        const v = b[i];
+        if (v !== lo && v !== hi) continue;
+        const ds = DEST[card][i];
+        for (let j = 0; j < ds.length; j++) {
+          const t = ds[j], w = b[t];
+          if (w && sideOf(w) === side) continue;
+          // 排序分數：吃王 > 王到終點 > 吃兵 > 王前進
+          let pr = 0;
+          if (isKing(w)) pr = 1000;
+          else if (v === hi && t === GOAL[side]) pr = 900;
+          else if (w) pr = 100;
+          if (v === hi) pr += (DIST[i * NC + GOAL[side]] - DIST[t * NC + GOAL[side]]) * 3;
+          out.push(i, t, pr);
+        }
+      }
+      return out;
+    }
+    function negamax(b, side, depth, alpha, beta, k0, k1, u0, u1, ply) {
+      check();
+      if (depth <= 0) return evaluate(b, side);
+      const k = side === 0 ? k0 : k1, used = side === 0 ? u0 : u1;
+      const cards = cardsFor(side, k, used);
+      const lo = side === 0 ? 1 : 3, hi = lo + 1;
+      // 收集所有 (卡, 步)
+      const opts = [];
+      for (const c of cards) {
+        const ms = genMoves(b, side, c);
+        if (!ms.length) opts.push([c, -1, -1, -50]);
+        for (let x = 0; x < ms.length; x += 3) opts.push([c, ms[x], ms[x + 1], ms[x + 2]]);
+      }
+      opts.sort((a, z) => z[3] - a[3]);
+      let best = -Infinity;
+      for (const [c, f, t] of opts) {
+        let val;
+        const bit = 1 << c;
+        const nk0 = side === 0 ? k0 + 1 : k0, nk1 = side === 1 ? k1 + 1 : k1;
+        const nu0 = side === 0 ? u0 | bit : u0, nu1 = side === 1 ? u1 | bit : u1;
+        if (f < 0) {
+          val = -negamax(b, 1 - side, depth - 1, -beta, -alpha, nk0, nk1, nu0, nu1, ply + 1);
+        } else {
+          const w = b[t], v = b[f];
+          if (isKing(w) || (v === hi && t === GOAL[side])) val = WIN - ply;
+          else {
+            b[t] = v; b[f] = 0;
+            val = -negamax(b, 1 - side, depth - 1, -beta, -alpha, nk0, nk1, nu0, nu1, ply + 1);
+            b[f] = v; b[t] = w;
+          }
+        }
+        if (val > best) best = val;
+        if (val > alpha) alpha = val;
+        if (alpha >= beta) break;
+      }
+      return best;
+    }
+    return { negamax, genMoves, cardsFor, nodes: () => nodes };
+  }
+
+  const LEVELS = {
+    easy: { moveDepth: 2, timeMs: 400, noise: 160, arrDepth: 1, arrTop: [], arrRandom: 0.5 },
+    normal: { moveDepth: 3, timeMs: 1000, noise: 30, arrDepth: 2, arrTop: [12], arrRandom: 0 },
+    hard: { moveDepth: 9, timeMs: 2200, noise: 4, arrDepth: 2, arrTop: [30, 8], arrRandom: 0 }
+  };
+
+  // 目前這一方用卡移動：回傳 [{from,to, val}]，val 從 judge 的角度
+  function rootMoves(v, mover, judge, cfg, rnd, t0) {
+    const src = sources(v, judge);
+    const b = boardOf(v);
+    const card = CID[v.queue[mover][0]];
+    const deadline = t0 + cfg.timeMs;
+    const S = makeSearch(src, null);
+    const ms = S.genMoves(b, mover, card);
+    if (!ms.length) return { list: [], depth: 0 };
+    let list = [];
+    for (let x = 0; x < ms.length; x += 3) list.push({ f: ms[x], t: ms[x + 1], pr: ms[x + 2], val: 0 });
+    let depthDone = 0;
+    const k0 = mover === 0 ? 1 : 0, k1 = mover === 1 ? 1 : 0;
+    const u0 = mover === 0 ? 1 << card : 0, u1 = mover === 1 ? 1 << card : 0;
+    const hi = mover === 0 ? 2 : 4;
+    for (let depth = 1; depth <= cfg.moveDepth; depth++) {
+      const Sd = makeSearch(src, depth > 1 ? deadline : null);
+      try {
+        const vals = [];
+        for (const m of list) {
+          const w = b[m.t], pv = b[m.f];
+          let val;
+          if (isKing(w) || (pv === hi && m.t === GOAL[mover])) val = WIN;
+          else {
+            b[m.t] = pv; b[m.f] = 0;
+            try { val = -Sd.negamax(b, 1 - mover, depth - 1, -Infinity, Infinity, k0, k1, u0, u1, 1); }
+            finally { b[m.f] = pv; b[m.t] = w; }
+          }
+          vals.push(mover === judge ? val : -val);
+        }
+        list.forEach((m, i) => { m.val = vals[i]; });
+        depthDone = depth;
+        list.sort((a, z) => z.val - a.val);
+        if (Math.abs(list[0].val) > WIN / 2) break;
+      } catch (e) { if (!(e instanceof Timeout)) throw e; break; }
+    }
+    return { list, depth: depthDone };
+  }
+
+  const toRC = i => ({ r: Math.floor(i / COLS), c: i % COLS });
+
+  function pickWithNoise(list, noise, rnd, pickMax) {
+    let best = null, bv = -Infinity;
+    list.forEach(m => {
+      const sc = (pickMax ? m.val : -m.val) + (Math.abs(m.val) > WIN / 2 ? 0 : (rnd() - 0.5) * 2 * noise);
+      if (sc > bv) { bv = sc; best = m; }
+    });
+    return best;
+  }
+
+  function chooseMove(v, side, cfg, rnd) {
+    const t0 = Date.now();
+    const { list, depth } = rootMoves(v, side, side, cfg, rnd, t0);
+    if (!list.length) return { actions: [], info: { none: true } };
+    const m = pickWithNoise(list, cfg.noise, rnd, true);
+    return { actions: [{ t: 'move', from: toRC(m.f), to: toRC(m.t) }], info: { depth, val: m.val, ms: Date.now() - t0 } };
+  }
+  // 對方超時：由我替對方挑一步（挑對我最有利的）
+  function choosePenalty(v, side, cfg, rnd) {
+    const t0 = Date.now();
+    const opp = 1 - side;
+    const { list, depth } = rootMoves(v, opp, side, cfg, rnd, t0);
+    if (!list.length) return { actions: [], info: { none: true } };
+    const m = pickWithNoise(list, cfg.noise, rnd, true);
+    return { actions: [{ t: 'penalty', from: toRC(m.f), to: toRC(m.t) }], info: { depth, val: m.val } };
+  }
+
+  function perms(n) {
+    const out = [];
+    const rec = (cur, used) => {
+      if (cur.length === n) { out.push(cur.slice()); return; }
+      for (let c = 0; c < 5; c++) if (!(used & (1 << c))) { cur.push(c); rec(cur, used | (1 << c)); cur.pop(); }
+    };
+    rec([], 0);
+    return out;
+  }
+
+  function chooseArrange(v, side, cfg, rnd) {
+    const t0 = Date.now();
+    const n = v.need[side];
+    const all = perms(n);
+    if (cfg.arrRandom && rnd() < cfg.arrRandom) {
+      const o = all[Math.floor(rnd() * all.length)];
+      return { actions: [{ t: 'arrange', order: o.map(c => CARD_NAMES[c]) }], info: { random: true } };
+    }
+    const b = boardOf(v);
+    // 誰先動：開局排卡 → 先攻；中途重排 → 對方
+    const firstMover = v.phase === 'arrange' ? v.first : 1 - side;
+    const deadline = t0 + cfg.timeMs;
+    const evalOrder = (order, depth, dl) => {
+      const src = sources(v, side);
+      src[side] = { known: order, restCount: 0, restMask: 0 };
+      const S = makeSearch(src, dl);
+      const val = S.negamax(b, firstMover, depth, -Infinity, Infinity, 0, 0, 0, 0, 0);
+      return firstMover === side ? val : -val;
+    };
+    let cands = all.map(o => ({ o, val: 0 }));
+    let depth = cfg.arrDepth;
+    cands.forEach(cd => { cd.val = evalOrder(cd.o, depth, null) + (rnd() - 0.5) * 2 * cfg.noise; });
+    cands.sort((a, z) => z.val - a.val);
+    for (const top of cfg.arrTop) {
+      depth += 2;
+      const sub = cands.slice(0, top);
+      try {
+        const vals = sub.map(cd => evalOrder(cd.o, depth, deadline) + (rnd() - 0.5) * 2 * cfg.noise);
+        sub.forEach((cd, i) => { cd.val = vals[i]; });
+        cands = sub.sort((a, z) => z.val - a.val);
+      } catch (e) { if (!(e instanceof Timeout)) throw e; break; }
+    }
+    const best = cands[0];
+    return { actions: [{ t: 'arrange', order: best.o.map(c => CARD_NAMES[c]) }], info: { depth, val: best.val, ms: Date.now() - t0 } };
+  }
+
+  function choose(state, side, opts = {}) {
+    const cfg = Object.assign({}, LEVELS[opts.level] || LEVELS.hard, opts.cfg || {});
+    const rnd = opts.rnd || Math.random;
+    const v = viewFor(state, side);
+    if (v.phase === 'arrange') return v.need[side] ? chooseArrange(v, side, cfg, rnd) : { actions: [], info: {} };
+    if (v.phase !== 'play') return { actions: [], info: {} };
+    if (v.step === 'arrange' && v.turn === side) return chooseArrange(v, side, cfg, rnd);
+    if (v.step === 'move' && v.turn === side) return chooseMove(v, side, cfg, rnd);
+    if (v.step === 'penalty' && v.penaltyBy === side) return choosePenalty(v, side, cfg, rnd);
+    return { actions: [], info: {} };
+  }
+
+  return { choose, LEVELS, _internal: { viewFor, sources, evaluate, boardOf, DIST, DEST, CID, perms } };
+})();
+
+const api = { VERSION, wall: WallAI, gomoku: GomokuAI, cards: CardsAI };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.HLGameAI = api;
 })(typeof self !== 'undefined' ? self : this);

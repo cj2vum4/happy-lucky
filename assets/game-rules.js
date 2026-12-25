@@ -2,6 +2,7 @@
    遊戲室規則引擎（純邏輯，不碰 DOM／網路，可在 node 測試）
    - wall：圍牆地盤（7×7 牆壁圍棋 Ⅱ 規則）
    - gomoku：押注五子（15×15 暗標斜三五子棋）
+   - cards：排卡王棋（5×7 移動卡排序對戰）
    每個引擎：
      init(opts)                 → 初始 state
      apply(state, side, action, now) → 新 state（不合法時 throw Error）
@@ -499,9 +500,237 @@ const Gomoku = (() => {
   return { N, START, INCOME, CELLS, init, apply, timeout, line3, tripleOk, allTriples, isLineTriple, anyTriple, exactFive, sideOfColor, maxBid, randomTriple };
 })();
 
+
+/* ============================================================
+   排卡王棋（5 列 × 7 行）
+   - side 0 在左（王將起始 (2,0)）、side 1 在右（王將起始 (2,6)）；各一王三兵
+   - 5 張移動卡（走法都是「落點」，中間有棋子也能跳過去）：
+       rat 鼠：上下左右 1 格　monkey 猴：周圍 8 格　horse 馬：日字 8 個落點
+       elephant 象：斜 1 或斜 2 格　giraffe 長頸鹿：上下左右剛好 2 格
+   - 每局先攻用 5 張、後攻選 4 張，事先蓋牌排序；雙方「下一張」永遠是翻開的
+   - 先攻、後攻輪流用卡移動自己任一顆棋子；卡用完就立刻重排全部 5 張、只翻開第一張
+   - 吃掉對方王將，或自己的王將走到對方王將的起始格 → 這局獲勝；三戰兩勝，每局先攻輪流
+   - 90 秒沒完成：移動 → 由對手依你這張卡任意移動你的一顆棋子；排卡 → 隨機排
+   ============================================================ */
+const Cards = (() => {
+  const ROWS = 5, COLS = 7, TURN = 90000, WIN_GAMES = 2;
+  const CARDS = ['rat', 'monkey', 'horse', 'elephant', 'giraffe'];
+  const DELTAS = {
+    rat: [[-1, 0], [1, 0], [0, -1], [0, 1]],
+    monkey: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]],
+    horse: [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]],
+    elephant: [[-1, -1], [-1, 1], [1, -1], [1, 1], [-2, -2], [-2, 2], [2, -2], [2, 2]],
+    giraffe: [[-2, 0], [2, 0], [0, -2], [0, 2]]
+  };
+  const KING_START = [{ r: 2, c: 0 }, { r: 2, c: 6 }];
+  const inB = (r, c) => r >= 0 && r < ROWS && c >= 0 && c < COLS;
+
+  function startPieces() {
+    const ps = [];
+    [0, 1].forEach(side => {
+      const kc = side === 0 ? 0 : 6, pc = side === 0 ? 1 : 5;
+      ps.push({ side, k: 'K', r: 2, c: kc });
+      ps.push({ side, k: 'P', r: 1, c: kc }, { side, k: 'P', r: 3, c: kc }, { side, k: 'P', r: 2, c: pc });
+    });
+    return ps;
+  }
+  const pieceAt = (s, r, c) => s.pieces.find(p => p.r === r && p.c === c) || null;
+
+  // 某張卡從 (r,c) 出發的落點（不能停在自己的棋子上）
+  function dests(s, side, card, r, c) {
+    const out = [];
+    DELTAS[card].forEach(([dr, dc]) => {
+      const nr = r + dr, nc = c + dc;
+      if (!inB(nr, nc)) return;
+      const q = pieceAt(s, nr, nc);
+      if (q && q.side === side) return;
+      out.push({ r: nr, c: nc });
+    });
+    return out;
+  }
+  // side 的棋子用 card 能走的所有步：[{from:{r,c}, to:{r,c}}]
+  function movesWith(s, side, card) {
+    const out = [];
+    s.pieces.forEach(p => {
+      if (p.side !== side) return;
+      dests(s, side, card, p.r, p.c).forEach(t => out.push({ from: { r: p.r, c: p.c }, to: t }));
+    });
+    return out;
+  }
+  const curCard = (s, side) => (s.queue[side] && s.queue[side][0]) || null;
+
+  function validOrder(order, n) {
+    if (!Array.isArray(order) || order.length !== n) return false;
+    const set = new Set(order);
+    return set.size === n && order.every(x => CARDS.includes(x));
+  }
+  function randomOrder(n) {
+    const a = CARDS.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+    return a.slice(0, n);
+  }
+
+  function init(opts = {}) {
+    const first = opts.first === 1 ? 1 : 0;
+    const s = {
+      game: 'cards', rows: ROWS, cols: COLS, turnMs: TURN,
+      matchFirst: first, wins: [0, 0], games: [], gameNo: 0,
+      phase: 'arrange', first, turn: first, step: null, turnNo: 0,
+      pieces: [], queue: [[], []], need: [0, 0], cycleUsed: [[], []], penaltyBy: -1,
+      last: null, log: [], result: null, gameResult: null,
+      deadline: 0
+    };
+    startGame(s, first, Date.now());
+    return s;
+  }
+
+  function startGame(s, first, now) {
+    s.gameNo++;
+    s.first = first;
+    s.pieces = startPieces();
+    s.queue = [[], []];
+    s.cycleUsed = [[], []];
+    s.need = [0, 0];
+    s.need[first] = 5; s.need[1 - first] = 4;
+    s.phase = 'arrange'; s.step = null; s.turn = first; s.penaltyBy = -1;
+    s.turnNo++;
+    s.last = null; s.gameResult = null;
+    s.log.push({ t: 'game', no: s.gameNo, first });
+    s.deadline = now + TURN;
+  }
+
+  function endGame(s, winner, reason) {
+    s.wins[winner]++;
+    const rec = { no: s.gameNo, first: s.first, winner, reason };
+    s.games.push(rec);
+    s.gameResult = rec;
+    s.step = null; s.deadline = 0; s.penaltyBy = -1;
+    if (s.wins[winner] >= WIN_GAMES) {
+      s.phase = 'over';
+      s.result = { winner, wins: s.wins.slice() };
+    } else s.phase = 'between';
+  }
+
+  // 輪到某方用卡；這張卡完全沒有可走的步 → 自動跳過（卡照樣用掉）
+  function startTurn(s, side, now) {
+    s.turn = side; s.turnNo++; s.penaltyBy = -1;
+    const card = curCard(s, side);
+    if (!movesWith(s, side, card).length) {
+      s.log.push({ t: 'nomove', side, card });
+      s.last = { side, card, skipped: true };
+      afterCard(s, side, now);
+      return;
+    }
+    s.step = 'move';
+    s.deadline = now + TURN;
+  }
+
+  // 用掉一張卡之後：卡用完 → 立刻重排（同一個人）；否則換對方
+  function afterCard(s, side, now) {
+    s.cycleUsed[side].push(s.queue[side].shift());
+    if (!s.queue[side].length) {
+      s.need[side] = 5;
+      s.step = 'arrange'; s.turn = side;
+      s.deadline = now + TURN;
+      return;
+    }
+    startTurn(s, 1 - side, now);
+  }
+
+  function doMove(s, side, mv, forcedBy, now) {
+    const card = curCard(s, side);
+    const p = pieceAt(s, mv.from.r, mv.from.c);
+    if (!p || p.side !== side) throw new Error('那裡沒有可以移動的棋子');
+    if (!dests(s, side, card, p.r, p.c).some(t => t.r === mv.to.r && t.c === mv.to.c)) throw new Error('這張卡不能走到那裡');
+    const cap = pieceAt(s, mv.to.r, mv.to.c);
+    if (cap) s.pieces = s.pieces.filter(x => x !== cap);
+    p.r = mv.to.r; p.c = mv.to.c;
+    s.last = { side, card, k: p.k, from: { r: mv.from.r, c: mv.from.c }, to: { r: p.r, c: p.c }, cap: cap ? cap.k : null, forcedBy: forcedBy == null ? -1 : forcedBy };
+    s.log.push({ t: 'move', side, card, from: s.last.from, to: s.last.to, cap: s.last.cap, forcedBy: s.last.forcedBy });
+    if (cap && cap.k === 'K') { endGame(s, side, 'capture'); return; }
+    const ks = KING_START[1 - side];
+    if (p.k === 'K' && p.r === ks.r && p.c === ks.c) { endGame(s, side, 'reach'); return; }
+    afterCard(s, side, now);
+  }
+
+  function apply(state, side, a, now = Date.now()) {
+    const s = clone(state);
+    if (s.phase === 'over') throw new Error('比賽已結束');
+    if (a.t === 'next') {
+      if (s.phase !== 'between') throw new Error('這局還沒結束');
+      startGame(s, 1 - s.first, now);
+      return s;
+    }
+    if (s.phase === 'between') throw new Error('等待下一局開始');
+    if (a.t === 'arrange') {
+      const n = s.need[side];
+      if (!n) throw new Error('現在不用排卡');
+      if (s.phase === 'play' && (s.step !== 'arrange' || s.turn !== side)) throw new Error('現在不用排卡');
+      if (!validOrder(a.order, n)) throw new Error(n === 5 ? '要把 5 張卡全部排好' : '要從 5 張卡裡選 4 張排好');
+      s.queue[side] = a.order.slice();
+      s.need[side] = 0;
+      s.cycleUsed[side] = [];
+      s.log.push({ t: 'arrange', side, n });
+      if (s.phase === 'arrange') {
+        if (!s.need[0] && !s.need[1]) { s.phase = 'play'; s.turnNo = 0; startTurn(s, s.first, now); }
+      } else startTurn(s, 1 - side, now);
+      return s;
+    }
+    if (s.phase !== 'play') throw new Error('雙方還在排卡');
+    if (a.t === 'move') {
+      if (s.step !== 'move' || s.turn !== side) throw new Error('還沒輪到你');
+      doMove(s, side, a, null, now);
+      return s;
+    }
+    if (a.t === 'penalty') {
+      if (s.step !== 'penalty' || s.penaltyBy !== side) throw new Error('現在不能代替對方移動');
+      doMove(s, s.turn, a, side, now);
+      return s;
+    }
+    throw new Error('未知動作');
+  }
+
+  function randomMove(s, side) {
+    const ms = movesWith(s, side, curCard(s, side));
+    return ms.length ? ms[rand(ms.length)] : null;
+  }
+
+  // 時間到：排卡 → 隨機排；移動 → 換對手替你走（對手再超時就隨機走）
+  function timeout(state, now = Date.now()) {
+    let s = clone(state);
+    if (s.phase === 'over' || s.phase === 'between') { s.deadline = 0; return s; }
+    if (s.phase === 'arrange') {
+      [0, 1].forEach(side => {
+        if (s.need[side]) { s.log.push({ t: 'timeout', what: 'arrange', side }); s = apply(s, side, { t: 'arrange', order: randomOrder(s.need[side]) }, now); }
+      });
+      return s;
+    }
+    if (s.step === 'arrange') {
+      const side = s.turn;
+      s.log.push({ t: 'timeout', what: 'arrange', side });
+      return apply(s, side, { t: 'arrange', order: randomOrder(5) }, now);
+    }
+    if (s.step === 'move') {
+      s.log.push({ t: 'timeout', what: 'move', side: s.turn });
+      s.step = 'penalty'; s.penaltyBy = 1 - s.turn;
+      s.deadline = now + TURN;
+      return s;
+    }
+    if (s.step === 'penalty') {
+      const mv = randomMove(s, s.turn);
+      s.log.push({ t: 'timeout', what: 'penalty', side: s.penaltyBy });
+      doMove(s, s.turn, mv, s.penaltyBy, now);
+      return s;
+    }
+    return s;
+  }
+
+  return { ROWS, COLS, TURN, CARDS, DELTAS, KING_START, WIN_GAMES, init, apply, timeout, dests, movesWith, curCard, pieceAt, validOrder, randomOrder, startPieces };
+})();
+
 // 版本：改任何遊戲檔案時，這裡、game-net.js、games-ui.js、games.html 的 GAME_BUILD 要一起改
-const VERSION = '2026-12-21.1';
-const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku };
+const VERSION = '2026-12-25.1';
+const API = { VERSION, TURN_MS, wall: Wall, gomoku: Gomoku, cards: Cards };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.HLGameRules = API;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -85,6 +85,23 @@
         </div>
         <button type="button" class="btn ai-btn" data-ai="gomoku">🤖 跟電腦玩</button>
       </div>
+      <div class="game-card" data-game="cards">
+        <div class="gc-head">
+          <div class="gc-icon gc-cards" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="gc-body">
+            <h3>排卡王棋</h3>
+            <p>5×7 · 事先排好 5 張移動卡的順序，王將先攻進對方起始格或吃掉對方王將就贏，三戰兩勝</p>
+          </div>
+        </div>
+        <div class="gc-actions">
+          <button type="button" class="btn primary" data-create="cards">開房間</button>
+          <div class="join">
+            <input inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="房號" data-join-input="cards">
+            <button type="button" class="btn" data-join="cards">加入</button>
+          </div>
+        </div>
+        <button type="button" class="btn ai-btn" data-ai="cards">🤖 跟電腦玩</button>
+      </div>
       <p class="foot-note">對戰資料只在連線中傳遞，不會寫進記帳或評分資料。</p>
     </section>
 
@@ -165,7 +182,7 @@
       <button type="button" data-first="me">我</button>
       <button type="button" data-first="them">電腦</button>
     </div>
-    <p class="note" style="margin:10px 2px 0">跟電腦玩不計時，可以慢慢想。電腦看不到你的出價和點數，跟你一樣只能用猜的。</p>
+    <p class="note" style="margin:10px 2px 0">跟電腦玩不計時，可以慢慢想。電腦看不到你的出價、點數和還沒翻開的卡，跟你一樣只能用猜的。</p>
     <div class="sheet-btns">
       <button type="button" class="btn ghost" data-close>取消</button>
       <button type="button" class="btn primary" id="aiGo">開始</button>
@@ -179,6 +196,7 @@
     <div class="seg wide" id="rulesSeg">
       <button type="button" data-rules="wall" class="on">圍牆地盤</button>
       <button type="button" data-rules="gomoku">押注五子</button>
+      <button type="button" data-rules="cards">排卡王棋</button>
     </div>
     <div class="rules-body" data-rules-body="wall">
       <h4>人數與棋子</h4>
@@ -246,6 +264,42 @@
       </ul>
       <p class="assume">※ 出價先送出加密後的數字，雙方都出價後才比大小，畫面上不會顯示對方的出價與點數。黑方在開房時用抽籤或指定決定；再來一局時交換。</p>
     </div>
+    <div class="rules-body" data-rules-body="cards" hidden>
+      <h4>棋盤與棋子</h4>
+      <ul>
+        <li>5 列 × 7 行的棋盤，雙方各 1 枚王將、3 枚步兵，開局都擺在自己那一側的起始位置（王將在中間那列的最邊邊，步兵圍在王將的上、下、前方）。</li>
+        <li>畫面上你的王將一律在左邊。</li>
+      </ul>
+      <h4>5 張移動卡（每人一套，都一樣）</h4>
+      <ul>
+        <li>🐭 鼠：上下左右 1 格。</li>
+        <li>🐵 猴：周圍 8 格（含斜角）。</li>
+        <li>🐴 馬：日字形（直走 2 格再橫 1 格，或反過來），共 8 個落點。</li>
+        <li>🐘 象：斜走 1 格或斜走 2 格。</li>
+        <li>🦒 長頸鹿：上下左右剛好 2 格。</li>
+        <li>卡片上深色的格子就是可以移動到的位置；中間有棋子也可以跳過去，但不能停在自己的棋子上。</li>
+      </ul>
+      <h4>排卡</h4>
+      <ul>
+        <li>每局用擲硬幣（開房時抽籤或指定）決定第一局的先攻，之後每局先攻輪流。</li>
+        <li>先攻使用全部 5 張卡；後攻從 5 張中選 4 張使用。</li>
+        <li>雙方先秘密排好出牌順序（牌面朝下），排好後同時翻開第一張。</li>
+      </ul>
+      <h4>進行</h4>
+      <ol>
+        <li>從先攻開始輪流：用自己翻開的那張卡，選自己任一枚棋子照卡片走法移動。</li>
+        <li>用完後翻開自己的下一張卡（雙方都看得到每個人的「下一張」，後面的看不到）。</li>
+        <li>棋子移動到對手棋子所在的格子時，該棋子就被吃掉。</li>
+        <li>卡用完的人要立刻重新排列全部 5 張卡，並且只翻開第一張。後攻第一輪只有 4 張，所以會先重排；接著先攻看到後攻新翻開的卡，再用自己最後一張、然後重排。之後雙方都用全部 5 張。</li>
+      </ol>
+      <h4>勝負</h4>
+      <ul>
+        <li>任一方的王將抵達對手王將的起始格，或吃掉對手的王將（步兵、王將吃都算），這局結束。</li>
+        <li>共三局，先拿下兩勝的人獲勝。</li>
+        <li>每個動作限時 90 秒。超時沒移動：由對手依你目前這張卡，任意移動你的一枚棋子到他想要的格子。</li>
+      </ul>
+      <p class="assume">※ 補充設定：翻開的卡完全沒有可以走的步時，這張卡自動跳過；排卡超時會隨機排列；跟電腦玩不計時。</p>
+    </div>
     <div class="sheet-btns"><button type="button" class="btn primary" data-close>知道了</button></div>
   </div>
 </div>
@@ -255,7 +309,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* 版本守衛：HTML 一律從網路抓最新的，若腳本是舊快取就清掉快取重新載入（每個版本只自動重試一次） */
-window.GAME_BUILD = '2026-12-21.1';
+window.GAME_BUILD = '2026-12-25.1';
 window.HLGameForceUpdate = async function () {
   try {
     const keys = await caches.keys();

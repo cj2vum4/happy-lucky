@@ -1,23 +1,26 @@
-/* 遊戲室畫面（games.html）：大廳、圍牆地盤、押注五子 */
+/* 遊戲室畫面（games.html）：大廳、圍牆地盤、押注五子、排卡王棋 */
 (function () {
 'use strict';
 
-const UI_VERSION = '2026-12-21.1';
+const UI_VERSION = '2026-12-25.1';
 // 三個遊戲腳本必須是同一版（service worker 可能給了舊的快取）
 if (window.HLGameBuildGuard && !window.HLGameBuildGuard(UI_VERSION)) return;
 const R = window.HLGameRules;
 const Net = window.HLGameNet;
-const W = R.wall, G = R.gomoku;
+const W = R.wall, G = R.gomoku, K = R.cards;
 const $ = id => document.getElementById(id);
 const NAME_KEY = 'hl-review-role';       // 與評論共用 H／L 角色
 const AI_LEVEL_KEY = 'hl-game-ai-level';
 const LOCAL_KEY = g => `hl-game-local:${g}`;   // 跟電腦玩的進度（重新整理可接著下）
 const AI_LEVEL_NAMES = { easy: '簡單', normal: '普通', hard: '很強' };
-const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子' };
+const GAME_NAMES = { wall: '圍牆地盤', gomoku: '押注五子', cards: '排卡王棋' };
+const FIRST_LABELS = { wall: '誰先手（先擺放、先移動）', gomoku: '誰執黑（第一回合出題）', cards: '第一局誰先攻（之後每局輪流）' };
+const initOptsFor = (g, meFirst) => (g === 'gomoku' ? { blackSide: meFirst ? 0 : 1 } : { first: meFirst ? 0 : 1 });
+const nextOpts = (g, prev) => (g === 'gomoku' ? { blackSide: 1 - ((prev || {}).blackSide || 0) } : { first: 1 - ((prev || {}).first || 0) });
 const COLOR_NAMES = ['黑', '白'];
 
 let conn = null, doc = null, me = null, game = null;
-const ui = { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
+const ui = { sel: -1, pend: null, picks: [], order: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '', revealAt: 0 };
 
 /* ---------- 小工具 ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,7 +72,7 @@ function initLobby() {
   document.querySelectorAll('[data-create]').forEach(btn => btn.addEventListener('click', () => {
     createGame = btn.dataset.create;
     $('createTitle').textContent = `開房間・${GAME_NAMES[createGame]}`;
-    $('createLabel').textContent = createGame === 'wall' ? '誰先手（先擺放、先移動）' : '誰執黑（第一回合出題）';
+    $('createLabel').textContent = FIRST_LABELS[createGame];
     $('createSheet').hidden = false;
   }));
   $('firstSeg').addEventListener('click', e => {
@@ -81,8 +84,7 @@ function initLobby() {
   $('createGo').addEventListener('click', () => {
     $('createSheet').hidden = true;
     const meFirst = firstPick === 'rand' ? Math.random() < 0.5 : firstPick === 'me';
-    const initOpts = createGame === 'wall' ? { first: meFirst ? 0 : 1 } : { blackSide: meFirst ? 0 : 1 };
-    enterRoom(createGame, Net.newRoomCode(), 'host', initOpts);
+    enterRoom(createGame, Net.newRoomCode(), 'host', initOptsFor(createGame, meFirst));
   });
 
   document.querySelectorAll('[data-join]').forEach(btn => btn.addEventListener('click', () => {
@@ -103,7 +105,7 @@ function initLobby() {
   document.querySelectorAll('[data-ai]').forEach(btn => btn.addEventListener('click', () => {
     aiGame = btn.dataset.ai;
     $('aiTitle').textContent = `跟電腦玩・${GAME_NAMES[aiGame]}`;
-    $('aiFirstLabel').textContent = aiGame === 'wall' ? '誰先手（先擺放、先移動）' : '誰執黑（第一回合出題）';
+    $('aiFirstLabel').textContent = FIRST_LABELS[aiGame];
     paintLevel();
     $('aiSheet').hidden = false;
   }));
@@ -122,7 +124,7 @@ function initLobby() {
   $('aiGo').addEventListener('click', () => {
     $('aiSheet').hidden = true;
     const meFirst = aiFirst === 'rand' ? Math.random() < 0.5 : aiFirst === 'me';
-    enterLocal(aiGame, aiGame === 'wall' ? { first: meFirst ? 0 : 1 } : { blackSide: meFirst ? 0 : 1 }, aiLevel(), null);
+    enterLocal(aiGame, initOptsFor(aiGame, meFirst), aiLevel(), null);
   });
 
   // 規則
@@ -151,7 +153,7 @@ function initLobby() {
     };
   } else {
     // 跟電腦玩到一半（重新整理或關掉頁面）
-    const saved = loadLocal('wall') || loadLocal('gomoku');
+    const saved = loadLocal('wall') || loadLocal('gomoku') || loadLocal('cards');
     if (saved) {
       $('resumeCard').hidden = false;
       $('resumeText').textContent = `上次跟電腦（${AI_LEVEL_NAMES[saved.level] || ''}）玩「${GAME_NAMES[saved.game]}」還沒下完`;
@@ -179,7 +181,7 @@ function openRules(g) {
 function enterRoom(g, room, role, initOpts) {
   if (conn) conn.leave(false);
   game = g; doc = null; me = null;
-  Object.assign(ui, { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  Object.assign(ui, { sel: -1, pend: null, picks: [], order: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
   $('inviteBtn').hidden = false;
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `房號 ${room}`;
@@ -216,7 +218,7 @@ function loadLocal(g) {
 function enterLocal(g, initOpts, level, saved) {
   if (conn) conn.leave(false);
   game = g; doc = null; me = null;
-  Object.assign(ui, { sel: -1, pend: null, picks: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
+  Object.assign(ui, { sel: -1, pend: null, picks: [], order: [], bid: 1, viewBoard: false, stepKey: '', turnKey: '' });
   $('hdrTitle').textContent = GAME_NAMES[g];
   $('hdrSub').textContent = `跟電腦玩・${AI_LEVEL_NAMES[level]}`;
   $('roomCode').textContent = `電腦對戰・${AI_LEVEL_NAMES[level]}`;
@@ -264,6 +266,11 @@ function connectLocal(opts) {
   function aiTurn(s) {
     if (s.phase === 'over') return false;
     if (s.game === 'wall') return (s.phase === 'place' ? W.placeSlot(s)[0] : s.turn) === AI_SIDE;
+    if (s.game === 'cards') {
+      if (s.phase === 'arrange') return !!s.need[AI_SIDE];
+      if (s.phase !== 'play') return false;
+      return s.step === 'penalty' ? s.penaltyBy === AI_SIDE : s.turn === AI_SIDE;
+    }
     const col = s.colorOf[AI_SIDE];
     if (s.phase === 'propose') return s.proposer === col;
     if (s.phase === 'bid') return !s.commits[col];
@@ -338,7 +345,7 @@ function connectLocal(opts) {
     try {
       if (a.t === '__rematch') {
         const prev = d.initOpts || {};
-        d.initOpts = g === 'wall' ? { first: 1 - (prev.first || 0) } : { blackSide: 1 - (prev.blackSide || 0) };
+        d.initOpts = nextOpts(g, prev);
         d.aiBid = null;
         d.uid = Math.random().toString(36).slice(2, 10);
         d.thinking = false; pending = null;
@@ -412,6 +419,11 @@ async function invite() {
 function activeSides(s) {
   if (s.phase === 'over') return [];
   if (s.game === 'wall') return [s.phase === 'place' ? W.placeSlot(s)[0] : s.turn];
+  if (s.game === 'cards') {
+    if (s.phase === 'arrange') return [0, 1].filter(x => s.need[x]);
+    if (s.phase !== 'play') return [];
+    return [s.step === 'penalty' ? s.penaltyBy : s.turn];
+  }
   if (s.phase === 'propose') return [G.sideOfColor(s, s.proposer)];
   if (s.phase === 'bid') return [0, 1].filter(side => !s.commits[s.colorOf[side]]);
   return [];
@@ -426,16 +438,16 @@ function render() {
   $('waiting').hidden = !(me.isHost && !doc.players[1]);
   $('waitCode').textContent = doc.room;
 
-  if (s.phase !== 'over') ui.viewBoard = false;
+  if (s.phase !== 'over' && s.phase !== 'between') ui.viewBoard = false;
   const myTurn = isMyTurn(s);
-  const tk = `${doc.uid}:${s.turnNo || 0}:${s.round || 0}:${s.phase}:${s.placed || 0}`;
+  const tk = `${doc.uid}:${s.turnNo || 0}:${s.round || 0}:${s.phase}:${s.placed || 0}:${s.step || ''}`;
   if (tk !== ui.turnKey) {
     ui.turnKey = tk;
     if (myTurn && navigator.vibrate) navigator.vibrate(35);
   }
 
   renderPlayers(s);
-  if (s.game === 'wall') renderWall(s, myTurn); else renderGomoku(s, myTurn);
+  if (s.game === 'wall') renderWall(s, myTurn); else if (s.game === 'cards') renderCards(s, myTurn); else renderGomoku(s, myTurn);
   if (doc.local && doc.thinking && !myTurn && s.phase !== 'over') $('hint').innerHTML = '電腦思考中<span class="thinking-dots"></span>';
   renderResult(s);
   tickTimer();
@@ -456,6 +468,11 @@ function renderPlayers(s) {
         const sure = securedArea(s)[side];
         if (sure) big = `<small style="font-size:11px">已圈 </small>${sure}`;
       }
+    } else if (s.game === 'cards') {
+      icon = `<span class="cp-ic" style="background:var(--p${side})">王</span>`;
+      meta = `${side === s.first ? '這局先攻' : '這局後攻'} · 第 ${s.gameNo} 局`;
+      big = `${s.wins[side]}<small style="font-size:11px">勝</small>`;
+      if (s.phase !== 'over' && side === s.first) tag = '<span class="ptag">先攻</span>';
     } else {
       const col = s.colorOf[side];
       icon = `<span class="stone-ic ${col === 0 ? 'b' : 'w'}"></span>`;
@@ -476,7 +493,7 @@ function renderPlayers(s) {
 
 function tickTimer() {
   const box = $('timer');
-  if (!doc || !me || doc.local || doc.state.phase === 'over' || !doc.players[1]) { box.hidden = true; return; }
+  if (!doc || !me || doc.local || doc.state.phase === 'over' || doc.state.phase === 'between' || !doc.players[1]) { box.hidden = true; return; }
   box.hidden = false;
   if (doc.paused || !me.deadline) {
     $('timerFill').style.transform = 'scaleX(1)';
@@ -484,19 +501,23 @@ function tickTimer() {
     box.classList.remove('low');
     return;
   }
-  const total = doc.state.phase === 'reveal' ? 10000 : R.TURN_MS;
+  const total = doc.state.phase === 'reveal' ? 10000 : (doc.state.turnMs || R.TURN_MS);
   const left = Math.max(0, me.deadline - Date.now());
   $('timerFill').style.transform = `scaleX(${Math.min(1, left / total)})`;
   const sec = Math.ceil(left / 1000);
-  $('timerText').textContent = doc.state.phase === 'reveal' ? '公開出價中…' : `${sec} 秒`;
+  const pen = doc.state.game === 'cards' && doc.state.step === 'penalty' ? `${nameOf(doc.state.turn)} 超時・${nameOf(doc.state.penaltyBy)} 代走 ` : '';
+  $('timerText').textContent = doc.state.phase === 'reveal' ? '公開出價中…' : `${pen}${sec} 秒`;
   box.classList.toggle('low', sec <= 8);
 }
 setInterval(tickTimer, 200);
 
 function renderResult(s) {
   const box = $('result');
-  if (s.phase !== 'over' || ui.viewBoard) { box.hidden = true; return; }
+  const between = s.game === 'cards' && s.phase === 'between';
+  if ((s.phase !== 'over' && !between) || ui.viewBoard) { box.hidden = true; return; }
   box.hidden = false;
+  $('rematchBtn').textContent = between ? '下一局' : '再來一局';
+  if (s.game === 'cards') { renderCardsResult(s, between); return; }
   let winSide = -1;
   if (s.game === 'wall') winSide = s.result.winner;
   else winSide = s.result.winner === -1 ? -1 : G.sideOfColor(s, s.result.winner);
@@ -919,6 +940,243 @@ function onGomokuTap(e) {
   render();
 }
 
+
+/* ============================================================
+   排卡王棋
+   ============================================================ */
+const CARD_INFO = {
+  rat: { ic: '🐭', name: '鼠', desc: '上下左右 1 格' },
+  monkey: { ic: '🐵', name: '猴', desc: '周圍 8 格' },
+  horse: { ic: '🐴', name: '馬', desc: '日字跳' },
+  elephant: { ic: '🐘', name: '象', desc: '斜走 1～2 格' },
+  giraffe: { ic: '🦒', name: '長頸鹿', desc: '直線跳 2 格' }
+};
+const cardLabel = c => (CARD_INFO[c] ? `${CARD_INFO[c].ic} ${CARD_INFO[c].name}` : '?');
+// 卡片：5×5 小格，深色＝可以走到的格子
+function cardHTML(card, cls = '', badge = '', attrs = '') {
+  if (!card) return `<div class="kcard back ${cls}" ${attrs}>${badge ? `<span class="kbadge">${badge}</span>` : ''}</div>`;
+  const d = new Set(K.DELTAS[card].map(([dr, dc]) => (dr + 2) * 5 + (dc + 2)));
+  let cells = '';
+  for (let i = 0; i < 25; i++) cells += `<i class="${i === 12 ? 'me' : d.has(i) ? 'on' : ''}"></i>`;
+  const info = CARD_INFO[card];
+  return `<div class="kcard ${cls}" ${attrs}>${badge ? `<span class="kbadge">${badge}</span>` : ''}<div class="kgrid">${cells}</div><div class="kname">${info.ic}<span>${info.name}</span></div></div>`;
+}
+
+// 我現在可以操作哪一方的棋子（自己的回合 → 自己；替超時的對方走 → 對方）
+function cardsControl(s, myTurn) {
+  if (!myTurn || s.phase !== 'play') return -1;
+  if (s.step === 'move') return me.side;
+  if (s.step === 'penalty') return s.turn;
+  return -1;
+}
+
+function renderCards(s, myTurn) {
+  const ROWS = K.ROWS, COLS = K.COLS;
+  const { cell } = boardPx(COLS);
+  const W7 = cell * COLS, H5 = cell * ROWS;
+  const board = $('board');
+  board.className = 'board cards';
+  board.style.width = `${W7 + 6}px`;
+  board.style.height = 'auto';
+  const mySide = me.side >= 0 ? me.side : -1;
+  const flip = mySide === 1;                       // 自己的王將一律在左邊
+  const dc = c => (flip ? COLS - 1 - c : c);
+  const opp = mySide >= 0 ? 1 - mySide : 1;
+  const viewMe = mySide >= 0 ? mySide : 0;
+
+  const stepKey = `${doc.uid}:${s.gameNo}:${s.turnNo}:${s.phase}:${s.step}`;
+  if (stepKey !== ui.stepKey) {
+    ui.stepKey = stepKey; ui.sel = -1;
+    const arranging = mySide >= 0 && s.need[mySide] && (s.phase === 'arrange' || (s.step === 'arrange' && s.turn === mySide));
+    if (!arranging) ui.order = [];
+  }
+  const ctrlSide = cardsControl(s, myTurn);
+  if (ctrlSide < 0) ui.sel = -1;
+  const ctrlCard = ctrlSide >= 0 ? K.curCard(s, ctrlSide) : null;
+
+  // ---- 卡片列 ----
+  const rail = (side, mine) => {
+    const items = [];
+    const used = s.phase === 'arrange' ? [] : (s.cycleUsed[side] || []);
+    used.forEach(c => items.push(cardHTML(c, 'used sm', '用過')));
+    const q = s.queue[side] || [];
+    const arrangingNow = s.need[side] && (s.phase === 'arrange' || (s.step === 'arrange' && s.turn === side));
+    if (arrangingNow) {
+      if (mine) {
+        const n = s.need[side];
+        for (let k = 0; k < n; k++) items.push(ui.order[k] ? cardHTML(ui.order[k], 'sm plan', String(k + 1)) : `<div class="kcard back sm empty"><span class="kbadge">${k + 1}</span></div>`);
+      } else items.push(`<div class="krail-note">${esc(nameOf(side))} 排卡中…</div>`);
+    } else if (s.phase === 'arrange') {
+      // 開局：已經排好，但雙方都排好才翻開第一張
+      if (mine) q.forEach((c, k) => items.push(cardHTML(c, 'sm plan', String(k + 1))));
+      else items.push(`<div class="krail-note">${esc(nameOf(side))} 已排好，等你排完一起翻開</div>`);
+    } else {
+      q.forEach((c, k) => {
+        if (k === 0) items.push(cardHTML(c, 'sm cur', mine ? '現在' : '下一張'));
+        else if (mine) items.push(cardHTML(c, 'sm hidden-mine', '蓋著'));
+        else items.push(cardHTML(null, 'sm'));
+      });
+    }
+    const label = mine ? '你的卡' : `${esc(nameOf(side))}的卡`;
+    return `<div class="krail ${mine ? 'mine' : 'opp'}"><div class="krail-label" style="color:var(--p${side})">${label}</div><div class="krail-cards">${items.join('')}</div></div>`;
+  };
+
+  // ---- 棋盤 ----
+  const parts = [];
+  const last = s.last || {};
+  const lastFrom = last.from ? last.from.r * COLS + last.from.c : -1;
+  const lastTo = last.to ? last.to.r * COLS + last.to.c : -1;
+  const targets = new Set();
+  if (ui.sel >= 0 && ctrlSide >= 0) {
+    K.dests(s, ctrlSide, ctrlCard, Math.floor(ui.sel / COLS), ui.sel % COLS).forEach(t => targets.add(t.r * COLS + t.c));
+  }
+  const homes = K.KING_START.map(p => p.r * COLS + p.c);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const i = r * COLS + c;
+    let cls = 'kcell';
+    if ((r + c) % 2) cls += ' alt';
+    const h = homes.indexOf(i);
+    if (h >= 0) cls += ` home h${h}`;
+    if (i === lastFrom) cls += ' from';
+    if (i === lastTo) cls += ' to';
+    if (targets.has(i)) cls += K.pieceAt(s, r, c) ? ' target cap' : ' target';
+    parts.push(`<div class="${cls}" data-kcell="${r},${c}" style="left:${dc(c) * cell}px;top:${r * cell}px;width:${cell}px;height:${cell}px"></div>`);
+  }
+  const psz = Math.round(cell * 0.76);
+  s.pieces.forEach(p => {
+    const i = p.r * COLS + p.c;
+    const pickable = ctrlSide >= 0 && p.side === ctrlSide && K.dests(s, ctrlSide, ctrlCard, p.r, p.c).length > 0;
+    const cls = `kpiece o${p.side} ${p.k === 'K' ? 'king' : 'pawn'}${pickable ? ' pickable' : ''}${ui.sel === i ? ' selected' : ''}${i === lastTo ? ' moved' : ''}`;
+    parts.push(`<div class="${cls}" data-kpiece="${p.r},${p.c}" style="left:${dc(p.c) * cell + (cell - psz) / 2}px;top:${p.r * cell + (cell - psz) / 2}px;width:${psz}px;height:${psz}px;font-size:${Math.round(psz * 0.46)}px">${p.k === 'K' ? '王' : '兵'}</div>`);
+  });
+  board.innerHTML = `${rail(opp, false)}<div class="kboard" style="width:${W7}px;height:${H5}px">${parts.join('')}</div>${rail(viewMe, mySide >= 0)}`;
+
+  // ---- 提示 ----
+  const hint = $('hint');
+  hint.classList.toggle('mine', myTurn);
+  let text = '';
+  const curOf = side => cardLabel(K.curCard(s, side));
+  if (s.phase === 'over') text = '比賽結束';
+  else if (!doc.players[1]) text = '等待對方加入…';
+  else if (doc.paused) text = '對方離線中，連線恢復後繼續';
+  else if (s.phase === 'between') text = `第 ${s.gameNo} 局結束`;
+  else if (mySide < 0) text = '觀戰中';
+  else if (s.phase === 'arrange') {
+    if (s.need[mySide]) text = s.need[mySide] === 5
+      ? `第 ${s.gameNo} 局・你先攻：依序點 5 張卡，排好出牌順序（${ui.order.length}/5）`
+      : `第 ${s.gameNo} 局・你後攻：從 5 張卡選 4 張，依序點好出牌順序（${ui.order.length}/4）`;
+    else text = '已排好，等待對方排卡…（雙方排好後同時翻開第一張）';
+  } else if (s.step === 'arrange') {
+    text = s.turn === mySide ? `卡用完了：重新排列全部 5 張卡（${ui.order.length}/5），排好後只翻開第一張` : `${nameOf(s.turn)} 的卡用完了，正在重新排卡…`;
+  } else if (s.step === 'penalty') {
+    text = s.penaltyBy === mySide
+      ? `${nameOf(s.turn)} 超時了！用對方的「${curOf(s.turn)}」，任選對方的一顆棋子移到你想要的格子`
+      : `你超時了，${nameOf(s.penaltyBy)} 正在用你的「${curOf(mySide)}」替你移動一顆棋子…`;
+  } else if (s.turn === mySide) {
+    text = ui.sel < 0 ? `用「${curOf(mySide)}」移動你的一顆棋子：先點棋子` : `點亮點移動（${CARD_INFO[K.curCard(s, mySide)].desc}，可以跳過棋子）`;
+  } else text = `${nameOf(s.turn)} 的回合（用「${curOf(s.turn)}」）…`;
+  hint.textContent = text;
+
+  // ---- 控制 ----
+  const ctl = [];
+  const arrangingMe = mySide >= 0 && myTurn && s.need[mySide] && (s.phase === 'arrange' || s.step === 'arrange');
+  if (arrangingMe) {
+    const n = s.need[mySide];
+    ctl.push(`<div class="karrange">${K.CARDS.map(c => {
+      const k = ui.order.indexOf(c);
+      return cardHTML(c, `pick${k >= 0 ? ' chosen' : ''}`, k >= 0 ? String(k + 1) : '', `data-ui="corder" data-card="${c}"`);
+    }).join('')}</div>`);
+    ctl.push(`<div class="note">${n === 4 ? '後攻這輪只用 4 張；沒點到的那張這輪不用。' : ''}只有第一張會翻開給對方看，其他蓋著</div>`);
+    ctl.push(`<button class="btn primary" data-ui="cgo"${ui.order.length === n ? '' : ' disabled'}>確定排好</button>`);
+    if (ui.order.length) ctl.push('<button class="btn ghost" data-ui="creset">重排</button>');
+  }
+  if (ctrlSide >= 0 && ui.sel >= 0) ctl.push('<button class="btn ghost" data-ui="cdesel">重選棋子</button>');
+  if ((s.phase === 'over' || s.phase === 'between') && ui.viewBoard) ctl.push(`<button class="btn primary" data-ui="showres">${s.phase === 'between' ? '回到比分' : '看結果'}</button>`);
+  $('controls').innerHTML = ctl.join('');
+
+  // ---- 上一手 ----
+  let info = '';
+  if (last.side != null && s.phase !== 'arrange') {
+    const who = sideLabel(last.side);
+    const card = cardLabel(last.card);
+    if (last.skipped) info = `${esc(who)} 的「${card}」沒有可以走的步，自動跳過`;
+    else {
+      const capWho = last.side === mySide ? '對方的' : mySide >= 0 ? '你的' : '';
+      info = `${esc(who)} 用「${card}」移動${last.k === 'K' ? '王將' : '步兵'}${last.cap ? `，吃掉${capWho}${last.cap === 'K' ? '王將' : '步兵'}` : ''}`;
+      if (last.forcedBy >= 0) info += `<br><small>（超時，由 ${esc(nameOf(last.forcedBy))} 代走）</small>`;
+    }
+  }
+  const tail = s.log.slice(-3).filter(x => x.t === 'timeout' && x.what === 'arrange');
+  if (tail.length) info += `${info ? '<br>' : ''}${tail.map(x => `${esc(sideLabel(x.side))} 排卡超時，系統隨機排列`).join('<br>')}`;
+  info += `${info ? '<br>' : ''}<small>比數 ${esc(nameOf(0))} ${s.wins[0]}：${s.wins[1]} ${esc(nameOf(1))}・三戰兩勝</small>`;
+  setHTML($('lastInfo'), info);
+  const hb = $('historyBox');
+  hb.hidden = !s.games.length;
+  hb.querySelector('summary').textContent = '對戰紀錄';
+  $('historyList').innerHTML = s.games.map(g => `<li>第 ${g.no} 局（${esc(nameOf(g.first))} 先攻）：${esc(nameOf(g.winner))} 勝・${g.reason === 'capture' ? '吃掉王將' : '王將攻進起始格'}</li>`).join('');
+}
+
+function renderCardsResult(s, between) {
+  const rec = between ? s.gameResult : s.games[s.games.length - 1];
+  const watcher = me.spectator || me.side < 0;
+  const w = rec ? rec.winner : s.result.winner;
+  let title;
+  if (between) title = watcher ? `${nameOf(w)} 贏了這局` : (w === me.side ? '這局你贏了！' : '這局你輸了');
+  else title = watcher ? `${nameOf(s.result.winner)} 贏得比賽` : (s.result.winner === me.side ? '你贏得比賽！' : '你輸了這場比賽');
+  $('rTitle').textContent = title;
+  const why = rec ? (rec.reason === 'capture' ? `${esc(nameOf(w))} 吃掉了對方的王將` : `${esc(nameOf(w))} 的王將攻進對方王將的起始格`) : '';
+  let detail = `第 ${rec ? rec.no : s.gameNo} 局：${why}<br>比數　${esc(nameOf(0))} ${s.wins[0]}：${s.wins[1]} ${esc(nameOf(1))}`;
+  if (between) detail += `<br><small>先拿到 2 勝的人獲勝・下一局由 ${esc(nameOf(1 - s.first))} 先攻</small>`;
+  $('rDetail').innerHTML = detail;
+  $('rematchBtn').hidden = watcher;
+}
+
+function cardsOrderTap(card) {
+  const s = doc.state;
+  const n = s.need[me.side] || 0;
+  const k = ui.order.indexOf(card);
+  if (k >= 0) ui.order.splice(k, 1);
+  else if (ui.order.length < n) ui.order.push(card);
+  else { toast(`已經排好 ${n} 張，點已選的卡可以取消`); return; }
+  render();
+}
+function cardsArrangeGo() {
+  const s = doc.state;
+  if (ui.order.length !== s.need[me.side]) return;
+  conn.act({ t: 'arrange', order: ui.order.slice() });
+}
+
+function onCardsTap(e) {
+  const s = doc && doc.state;
+  if (!s || s.game !== 'cards' || !isMyTurn(s)) return;
+  const ctrlSide = cardsControl(s, true);
+  if (ctrlSide < 0) return;
+  const COLS = K.COLS;
+  const pe = e.target.closest('[data-kpiece]');
+  const ce = e.target.closest('[data-kcell]');
+  const [r, c] = (pe ? pe.dataset.kpiece : ce ? ce.dataset.kcell : '').split(',').map(Number);
+  if (!(r >= 0)) return;
+  const i = r * COLS + c;
+  const card = K.curCard(s, ctrlSide);
+  const p = K.pieceAt(s, r, c);
+  if (ui.sel >= 0) {
+    const fr = Math.floor(ui.sel / COLS), fc = ui.sel % COLS;
+    if (K.dests(s, ctrlSide, card, fr, fc).some(t => t.r === r && t.c === c)) {
+      const a = { t: s.step === 'penalty' ? 'penalty' : 'move', from: { r: fr, c: fc }, to: { r, c } };
+      ui.sel = -1;
+      conn.act(a);
+      return;
+    }
+  }
+  if (p && p.side === ctrlSide) {
+    if (!K.dests(s, ctrlSide, card, r, c).length) { toast('這顆棋子用這張卡走不了'); return; }
+    ui.sel = ui.sel === i ? -1 : i;
+    render();
+    return;
+  }
+  if (ui.sel >= 0) { ui.sel = -1; render(); }
+}
+
 /* ---------- 事件 ---------- */
 function onControl(e) {
   const b = e.target.closest('[data-ui]');
@@ -940,6 +1198,10 @@ function onControl(e) {
     case 'bidminus': ui.bid = Math.max(1, ui.bid - 1); render(); break;
     case 'bidplus': ui.bid = Math.min(G.maxBid(s, s.colorOf[me.side]), ui.bid + 1); render(); break;
     case 'bidset': ui.bid = Number(b.dataset.v); render(); break;
+    case 'corder': cardsOrderTap(b.dataset.card); break;
+    case 'creset': ui.order = []; render(); break;
+    case 'cgo': cardsArrangeGo(); break;
+    case 'cdesel': ui.sel = -1; render(); break;
     case 'bidgo': b.disabled = true; sendBid().catch(err => { toast('出價失敗：' + err.message); b.disabled = false; }); break;
   }
 }
@@ -948,7 +1210,7 @@ function init() {
   initLobby();
   $('board').addEventListener('click', e => {
     if (!doc) return;
-    if (doc.state.game === 'wall') onWallTap(e); else onGomokuTap(e);
+    if (doc.state.game === 'wall') onWallTap(e); else if (doc.state.game === 'cards') onCardsTap(e); else onGomokuTap(e);
   });
   $('controls').addEventListener('click', onControl);
   $('inviteBtn').addEventListener('click', invite);
@@ -959,7 +1221,11 @@ function init() {
     leaveRoom();
   });
   $('backLobbyBtn').addEventListener('click', leaveRoom);
-  $('rematchBtn').addEventListener('click', () => conn && conn.act({ t: '__rematch' }));
+  $('rematchBtn').addEventListener('click', () => {
+    if (!conn || !doc) return;
+    if (doc.state.game === 'cards' && doc.state.phase === 'between') conn.act({ t: 'next' });
+    else conn.act({ t: '__rematch' });
+  });
   $('viewBoardBtn').addEventListener('click', () => { ui.viewBoard = true; render(); });
   let rt = 0;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 120); });

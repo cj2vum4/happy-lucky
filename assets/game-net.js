@@ -12,7 +12,7 @@
 
 const SB_URL = 'https://cmwtceczabbszhdgvwcj.supabase.co';
 const SB_KEY = 'sb_publishable_hDrADaLoZfAGDJH1i_JeHw_OSv_oqAu';
-const VERSION = '2026-12-21.1';
+const VERSION = '2026-12-25.1';
 const RULES_VERSION = () => (window.HLGameRules && window.HLGameRules.VERSION) || '?';
 const SESSION_KEY = 'hl-game-session';
 const CLIENT_KEY = 'hl-game-client';
@@ -123,7 +123,8 @@ function connect(opts) {
     }
     if (!shouldPause && doc.paused) {
       doc.paused = false;
-      doc.state.deadline = Date.now() + (doc.remain || 30000);
+      // 局與局之間（排卡王棋）不計時
+      doc.state.deadline = doc.state.phase === 'between' ? 0 : Date.now() + (doc.remain || doc.state.turnMs || 30000);
       return true;
     }
     return false;
@@ -150,7 +151,7 @@ function connect(opts) {
     } else {
       const state = engine.init(opts.initOpts || {});
       state.deadline = 0;
-      doc = { uid: Math.random().toString(36).slice(2, 10), game, room, state, players: [{ id: me.id, name: me.name }, null], seq: 0, paused: true, remain: 30000, initOpts: opts.initOpts || {} };
+      doc = { uid: Math.random().toString(36).slice(2, 10), game, room, state, players: [{ id: me.id, name: me.name }, null], seq: 0, paused: true, remain: state.turnMs || 30000, initOpts: opts.initOpts || {} };
     }
     doc.players[0].name = me.name;
     me.side = 0;
@@ -167,11 +168,11 @@ function connect(opts) {
       if (action.t === '__rematch') {
         // 再來一局：先後手（或黑白）交換
         const prev = doc.initOpts || {};
-        const next = game === 'wall' ? { first: 1 - (prev.first || 0) } : { blackSide: 1 - (prev.blackSide || 0) };
+        const next = game === 'gomoku' ? { blackSide: 1 - (prev.blackSide || 0) } : { first: 1 - (prev.first || 0) };
         doc.initOpts = next;
         doc.state = engine.init(next);
         doc.state.deadline = 0;
-        doc.paused = true; doc.remain = 30000;
+        doc.paused = true; doc.remain = doc.state.turnMs || 30000;
         syncPause();
         hostBroadcast();
         return;
